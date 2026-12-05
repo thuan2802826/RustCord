@@ -3135,21 +3135,21 @@ impl RustCord {
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
-                    let (icon_r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                    let (icon_r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                     super::compose_tools::paint_translate(ui.painter(), icon_r.center(), t.text_muted);
-                    ui.label(RichText::new(translated).italics().color(t.text_muted));
+                    ui.label(RichText::new(translated).size(text_px()).italics().color(t.text_muted));
                 });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.label(RichText::new(format!("(translated from {source} - ")).size(11.5).italics().color(t.text_muted));
+                    ui.label(RichText::new(format!("(translated from {source} - ")).size(12.5).italics().color(t.text_muted));
                     if ui
-                        .add(egui::Label::new(RichText::new("Dismiss").size(11.5).italics().color(t.text_link)).sense(Sense::click()))
+                        .add(egui::Label::new(RichText::new("Dismiss").size(12.5).italics().color(t.text_link)).sense(Sense::click()))
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .clicked()
                     {
                         actions.push(UiAction::DismissTranslation(m.channel_id, m.id));
                     }
-                    ui.label(RichText::new(")").size(11.5).italics().color(t.text_muted));
+                    ui.label(RichText::new(")").size(12.5).italics().color(t.text_muted));
                 });
             }
         }
