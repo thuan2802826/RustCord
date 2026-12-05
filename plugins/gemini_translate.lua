@@ -28,12 +28,8 @@ local function protect_tokens(text)
     local out = text:gsub("<a?:[%w_]+:%d+>", stash)
     out = out:gsub("<@[!&]?%d+>", stash)
     out = out:gsub("<#%d+>", stash)
-    out = out:gsub("[:=;%-]?[()/%\\pPdDoOvV3D]+", function(m)
-        if m:match("^[:=;]") then
-            return stash(m)
-        end
-        return m
-    end)
+    out = out:gsub("[:=;]%-[()/%\\pPdDoOvV3D]+", stash)
+    out = out:gsub("[:=;][()/%\\pPdDoOvV3D]+", stash)
     out = out:gsub("%f[%w][xX][dD]%f[%W]", stash)
     out = out:gsub("%^%^", stash)
     out = out:gsub("@@", stash)
@@ -49,24 +45,28 @@ end
 local function google_fallback(text, from_lang, to_lang)
     local sl = LANG_CODES[from_lang] or "auto"
     local tl = LANG_CODES[to_lang] or "en"
-    local url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl="
-        .. sl .. "&tl=" .. tl .. "&dt=t&q=" .. url_encode(text)
-    local status, body = rc.http_get(url)
+    local protected, tokens = protect_tokens(text)
+    local url = "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl="
+        .. sl .. "&tl=" .. tl .. "&q=" .. url_encode(protected)
+    local status, body = rc.http_get(url, { ["User-Agent"] = "Mozilla/5.0" })
     if status < 200 or status >= 300 then
+        rc.log("GeminiTranslate Google fallback HTTP " .. tostring(status) .. ": " .. tostring(body))
         return nil
     end
     local ok, data = pcall(rc.json_decode, body)
-    if not ok or type(data) ~= "table" or type(data[1]) ~= "table" then
+    if not ok or type(data) ~= "table" then
         return nil
     end
-    local parts = {}
-    for _, seg in ipairs(data[1]) do
-        if type(seg) == "table" and type(seg[1]) == "string" then
-            parts[#parts + 1] = seg[1]
-        end
+    local out = nil
+    if type(data[1]) == "table" and type(data[1][1]) == "string" then
+        out = data[1][1]
+    elseif type(data[1]) == "string" then
+        out = data[1]
     end
-    local out = table.concat(parts, "")
-    return out ~= "" and out or nil
+    if not out or out == "" then
+        return nil
+    end
+    return restore_tokens(out, tokens)
 end
 
 local function clean_output(res, orig)

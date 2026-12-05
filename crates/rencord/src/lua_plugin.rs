@@ -614,3 +614,62 @@ impl Plugin for LuaPlugin {
         Some((key, sv))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn gemini_translate_lua_loads_and_exposes_hooks() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("plugins")
+            .join("gemini_translate.lua");
+        let mut plugin = LuaPlugin::load_file(&path).expect("gemini_translate.lua should load");
+        let meta = plugin.meta();
+        assert_eq!(meta.id.as_ref(), "GeminiTranslate");
+        assert_eq!(meta.name.as_ref(), "Translate");
+        assert_eq!(meta.vencord_equivalent.as_deref(), Some("Translate"));
+
+        let defs = plugin.settings();
+        assert!(defs.iter().any(|d| d.key == "incomingFrom"));
+        assert!(defs.iter().any(|d| d.key == "incomingLang"));
+        assert!(defs.iter().any(|d| d.key == "outgoingFrom"));
+        assert!(defs.iter().any(|d| d.key == "outgoingLang"));
+        assert!(defs.iter().any(|d| d.key == "autoTranslateOutgoing"));
+        assert!(defs.iter().any(|d| d.key == "geminiApiKey"));
+        assert!(defs.iter().any(|d| d.key == "model"));
+
+        let settings = PluginSettings::new(defs, BTreeMap::new());
+        let cx = Cx {
+            me: None,
+            settings: &settings,
+            context: None,
+        };
+
+        let cb = plugin.composer_button(&cx).expect("composer_button should exist");
+        assert_eq!(cb.id.as_ref(), "toggle-auto-translate");
+        assert!(!cb.active);
+
+        let toggled = plugin.run_composer_action(&cx, "toggle-auto-translate");
+        assert_eq!(
+            toggled,
+            Some(("autoTranslateOutgoing".to_string(), SettingValue::Bool(true)))
+        );
+
+        let msg = Message {
+            content: "hello".into(),
+            ..Default::default()
+        };
+        assert_eq!(plugin.message_toolbar_actions(&cx, &msg).len(), 1);
+
+        let mut out = OutgoingMessage {
+            content: "hello".into(),
+            ..Default::default()
+        };
+        assert!(plugin.before_send(&cx, &mut out));
+        assert_eq!(out.content, "hello");
+    }
+}

@@ -4791,7 +4791,8 @@ impl RustCord {
             .collapsible(false)
             .resizable(false)
             .title_bar(false)
-            .fixed_size(vec2(440.0, 0.0))
+            .min_width(440.0)
+            .max_width(440.0)
             .frame(
                 Frame::none()
                     .fill(t.bg_primary)
@@ -4801,6 +4802,7 @@ impl RustCord {
                     .inner_margin(20.0),
             )
             .show(ctx, |ui| {
+                ui.set_width(400.0);
                 ui.horizontal(|ui| {
                     ui.label(bold(&title).size(18.0).color(t.header_primary));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -4813,10 +4815,61 @@ impl RustCord {
                     });
                 });
                 ui.add_space(12.0);
-                ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
+                ScrollArea::vertical().max_height(540.0).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
                     for def in entry.settings.defs() {
-                        if let Some(v) = super::settings::setting_widget(ui, t, idx + 1000, def, entry.settings.get(def.key.as_ref())) {
-                            changes.push((def.key.to_string(), v));
+                        let current = entry.settings.get(def.key.as_ref());
+                        match &def.kind {
+                            rencord::SettingKind::Select { options, .. } => {
+                                let cur = match &current {
+                                    rencord::SettingValue::Text(s) => s.clone(),
+                                    _ => String::new(),
+                                };
+                                let cur_label = options
+                                    .iter()
+                                    .find(|(v, _)| v.as_ref() == cur)
+                                    .map(|(_, l)| l.as_ref())
+                                    .unwrap_or(cur.as_str());
+                                ui.label(RichText::new(def.label.as_ref()).size(13.5).color(t.header_primary));
+                                ui.add_space(4.0);
+                                egui::ComboBox::from_id_salt(("modal_setting", idx, def.key.as_ref()))
+                                    .width(ui.available_width())
+                                    .selected_text(cur_label)
+                                    .show_ui(ui, |ui| {
+                                        for (value, label) in options.iter() {
+                                            if ui.selectable_label(cur == value.as_ref(), label.as_ref()).clicked() {
+                                                changes.push((def.key.to_string(), rencord::SettingValue::Text(value.to_string())));
+                                            }
+                                        }
+                                    });
+                                ui.add_space(10.0);
+                            }
+                            rencord::SettingKind::Bool { .. } => {
+                                ui.add_space(2.0);
+                                ui.separator();
+                                ui.add_space(6.0);
+                                let mut on = matches!(current, rencord::SettingValue::Bool(true));
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.set_max_width(ui.available_width() - 52.0);
+                                        ui.label(bold(def.label.as_ref()).size(14.0).color(t.header_primary));
+                                        if !def.description.is_empty() {
+                                            ui.label(RichText::new(def.description.as_ref()).size(12.0).color(t.text_muted));
+                                        }
+                                    });
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if super::toggle_switch(ui, &mut on, t).changed() {
+                                            changes.push((def.key.to_string(), rencord::SettingValue::Bool(on)));
+                                        }
+                                    });
+                                });
+                                ui.add_space(8.0);
+                            }
+                            _ => {
+                                if let Some(v) = super::settings::setting_widget(ui, t, idx + 1000, def, current) {
+                                    changes.push((def.key.to_string(), v));
+                                }
+                            }
                         }
                     }
                 });
