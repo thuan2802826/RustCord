@@ -2274,7 +2274,7 @@ impl RustCord {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
                         let (icon_rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-                        if let Some(url) = guild.and_then(|g| g.icon_url(128)) {
+                        if let Some(url) = guild.and_then(|g| g.guild.icon_url(128)) {
                             egui::Image::new(url).rounding(10.0).paint_at(ui, icon_rect);
                         } else {
                             ui.painter().rect_filled(icon_rect, 10.0, t.bg_hover);
@@ -2285,10 +2285,10 @@ impl RustCord {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 5.0;
                                 ui.label(RichText::new(icon::VOICE).font(icon_font(15.0)).color(t.text_muted));
-                                ui.label(RichText::new(&ch.name).font(bold(15.0)).color(t.header_primary));
+                                ui.label(bold(self.store.channel_name(id)).size(15.0).color(t.header_primary));
                             });
                             let sub = match guild {
-                                Some(g) => format!("in {}", g.name),
+                                Some(g) => format!("in {}", g.guild.name),
                                 None => "Voice Channel".to_string(),
                             };
                             ui.label(RichText::new(sub).size(12.5).color(t.text_muted));
@@ -2298,7 +2298,13 @@ impl RustCord {
                             let btn_resp = btn_resp.on_hover_cursor(CursorIcon::PointingHand);
                             let fill = if btn_resp.hovered() { green.lerp_to_gamma(Color32::BLACK, 0.12) } else { green };
                             ui.painter().rect_filled(btn_rect, 8.0, fill);
-                            ui.painter().text(btn_rect.center(), Align2::CENTER_CENTER, "Join Voice", bold(13.5), Color32::WHITE);
+                            ui.painter().text(
+                                btn_rect.center(),
+                                Align2::CENTER_CENTER,
+                                "Join Voice",
+                                FontId::new(13.5, egui::FontFamily::Name(crate::style::BOLD.into())),
+                                Color32::WHITE,
+                            );
                             if btn_resp.clicked() {
                                 actions.push(UiAction::JoinVoice(id));
                             }

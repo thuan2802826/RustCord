@@ -268,8 +268,13 @@ fn parse_channel_url(url: &str) -> Option<Id> {
     if channel.contains('/') {
         return None;
     }
-    let _ = digits(guild)?;
-    digits(channel)
+    if guild.is_empty() || !guild.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if channel.is_empty() || !channel.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    channel.parse::<u64>().ok().map(Id)
 }
 
 /// `[text](https://url)`
