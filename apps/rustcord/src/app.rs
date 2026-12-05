@@ -4072,6 +4072,7 @@ impl eframe::App for RustCord {
             Screen::Login => self.login_ui(ctx),
             Screen::Main => self.main_ui(ctx),
         }
+        self.plugin_modal_ui(ctx);
         // Games the profile cards drew but RustCord doesn't know yet.
         let wanted: Vec<Id> = self.apps_wanted.borrow_mut().drain().filter(|id| self.apps_requested.insert(*id)).collect();
         if !wanted.is_empty() {

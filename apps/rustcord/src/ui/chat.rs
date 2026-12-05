@@ -4076,7 +4076,6 @@ impl RustCord {
         if let Some(plugin_idx) = open_plugin_modal {
             self.plugin_modal = Some(plugin_idx);
         }
-        self.plugin_modal_ui(ui.ctx());
         // Right-click: Discord's Cut / Copy / Paste menu.
         if resp.secondary_clicked() {
             let at = resp.interact_pointer_pos().unwrap_or(resp.rect.center());
@@ -4760,7 +4759,7 @@ impl RustCord {
         }
     }
 
-    fn plugin_modal_ui(&mut self, ctx: &egui::Context) {
+    pub(crate) fn plugin_modal_ui(&mut self, ctx: &egui::Context) {
         let Some(idx) = self.plugin_modal else { return };
         let Some(entry) = self.rencord.entries().get(idx) else {
             self.plugin_modal = None;
@@ -4790,6 +4789,7 @@ impl RustCord {
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .collapsible(false)
             .resizable(false)
+            .movable(false)
             .title_bar(false)
             .min_width(440.0)
             .max_width(440.0)
@@ -4863,6 +4863,39 @@ impl RustCord {
                                         }
                                     });
                                 });
+                                ui.add_space(8.0);
+                            }
+                            rencord::SettingKind::Text { multiline, placeholder, .. } => {
+                                ui.label(RichText::new(def.label.as_ref()).size(13.5).color(t.header_primary));
+                                ui.add_space(4.0);
+                                let mut s = match &current {
+                                    rencord::SettingValue::Text(s) => s.clone(),
+                                    _ => String::new(),
+                                };
+                                let te_id = egui::Id::new(("modal_text", idx, def.key.as_ref()));
+                                let r = if *multiline {
+                                    ui.add(
+                                        TextEdit::multiline(&mut s)
+                                            .id(te_id)
+                                            .hint_text(placeholder.as_ref())
+                                            .desired_rows(3)
+                                            .desired_width(ui.available_width())
+                                            .code_editor(),
+                                    )
+                                } else {
+                                    ui.add(
+                                        TextEdit::singleline(&mut s)
+                                            .id(te_id)
+                                            .hint_text(placeholder.as_ref())
+                                            .desired_width(ui.available_width()),
+                                    )
+                                };
+                                if r.changed() {
+                                    changes.push((def.key.to_string(), rencord::SettingValue::Text(s)));
+                                }
+                                if !def.description.is_empty() {
+                                    ui.label(RichText::new(def.description.as_ref()).size(12.0).color(t.text_muted));
+                                }
                                 ui.add_space(8.0);
                             }
                             _ => {
