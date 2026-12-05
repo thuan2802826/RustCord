@@ -531,7 +531,7 @@ impl RustCord {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         url.hash(&mut h);
-        (Id(h.finish()), 0x7669_6465)
+        (discord::model::Id(h.finish()), 0x7669_6465)
     }
 
     /// Discord's video player box: poster and a round play button, then the
