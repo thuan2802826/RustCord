@@ -149,6 +149,8 @@ pub struct Entry {
     pub crashed: Option<String>,
     /// Set for custom `.lua` plugins loaded from the plugins directory.
     pub source_path: Option<PathBuf>,
+    cached_composer: Mutex<Option<ComposerButton>>,
+    cached_toolbar: Mutex<Vec<MessageAction>>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -193,11 +195,17 @@ impl Entry {
     fn guarded<R>(&mut self, me: Option<Id>, context: Option<&str>, fallback: R, f: impl FnOnce(&mut dyn Plugin, &Cx) -> R) -> R {
         let cx = Cx { me, settings: &self.settings, context };
         let plugin = self.plugin.clone();
-        match catch_unwind(AssertUnwindSafe(move || {
-            let mut guard = plugin.lock().unwrap_or_else(|e| e.into_inner());
-            f(guard.as_mut(), &cx)
-        })) {
-            Ok(r) => r,
+        let res = catch_unwind(AssertUnwindSafe(|| {
+            let mut guard = match plugin.try_lock() {
+                Ok(g) => g,
+                Err(std::sync::TryLockError::WouldBlock) => return None,
+                Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            };
+            Some(f(guard.as_mut(), &cx))
+        }));
+        match res {
+            Ok(Some(r)) => r,
+            Ok(None) => fallback,
             Err(_) => {
                 log::error!("Rencord plugin {} panicked and was disabled", self.meta.id);
                 self.enabled = false;
@@ -232,6 +240,8 @@ impl Rencord {
                     meta,
                     crashed: None,
                     source_path: None,
+                    cached_composer: Mutex::new(None),
+                    cached_toolbar: Mutex::new(Vec::new()),
                 }
             })
             .collect();
@@ -253,6 +263,8 @@ impl Rencord {
                             meta,
                             crashed: None,
                             source_path: Some(src_path),
+                            cached_composer: Mutex::new(None),
+                            cached_toolbar: Mutex::new(Vec::new()),
                         });
                     }
                     Err(err) => {
@@ -334,6 +346,8 @@ impl Rencord {
                             meta,
                             crashed: None,
                             source_path: Some(src_path),
+                            cached_composer: Mutex::new(None),
+                            cached_toolbar: Mutex::new(Vec::new()),
                         };
                         if entry.enabled {
                             entry.guarded(me, None, (), |p, cx| p.start(cx));
@@ -511,9 +525,10 @@ impl Rencord {
                 let cx = Cx { me, settings: &e.settings, context: self.context.as_deref() };
                 // (A menu is drawn from `&self`: a plugin that panics here
                 // just offers nothing, and is disabled by its next hook.)
-                catch_unwind(AssertUnwindSafe(|| {
-                    let guard = e.plugin.lock().unwrap_or_else(|err| err.into_inner());
-                    guard.message_actions(&cx, msg)
+                catch_unwind(AssertUnwindSafe(|| match e.plugin.try_lock() {
+                    Ok(guard) => guard.message_actions(&cx, msg),
+                    Err(std::sync::TryLockError::WouldBlock) => Vec::new(),
+                    Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner().message_actions(&cx, msg),
                 }))
                 .unwrap_or_default()
                 .into_iter()
@@ -609,13 +624,25 @@ impl Rencord {
             .filter(|(_, e)| e.enabled)
             .flat_map(|(i, e)| {
                 let cx = Cx { me, settings: &e.settings, context: None };
-                catch_unwind(AssertUnwindSafe(|| {
-                    let guard = e.plugin.lock().unwrap_or_else(|err| err.into_inner());
-                    guard.message_toolbar_actions(&cx, msg)
+                let list = catch_unwind(AssertUnwindSafe(|| match e.plugin.try_lock() {
+                    Ok(guard) => {
+                        let res = guard.message_toolbar_actions(&cx, msg);
+                        if let Ok(mut c) = e.cached_toolbar.lock() {
+                            *c = res.clone();
+                        }
+                        res
+                    }
+                    Err(std::sync::TryLockError::WouldBlock) => e
+                        .cached_toolbar
+                        .lock()
+                        .map(|c| c.clone())
+                        .unwrap_or_default(),
+                    Err(std::sync::TryLockError::Poisoned(p)) => {
+                        p.into_inner().message_toolbar_actions(&cx, msg)
+                    }
                 }))
-                .unwrap_or_default()
-                .into_iter()
-                .map(move |a| (i, a))
+                .unwrap_or_default();
+                list.into_iter().map(move |a| (i, a))
             })
             .collect()
     }
@@ -629,13 +656,24 @@ impl Rencord {
             .filter(|(_, e)| e.enabled)
             .filter_map(|(i, e)| {
                 let cx = Cx { me, settings: &e.settings, context: None };
-                catch_unwind(AssertUnwindSafe(|| {
-                    let guard = e.plugin.lock().unwrap_or_else(|err| err.into_inner());
-                    guard.composer_button(&cx)
+                let btn = catch_unwind(AssertUnwindSafe(|| match e.plugin.try_lock() {
+                    Ok(guard) => {
+                        let res = guard.composer_button(&cx);
+                        if let Ok(mut c) = e.cached_composer.lock() {
+                            *c = res.clone();
+                        }
+                        res
+                    }
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        e.cached_composer.lock().ok().and_then(|c| c.clone())
+                    }
+                    Err(std::sync::TryLockError::Poisoned(p)) => {
+                        p.into_inner().composer_button(&cx)
+                    }
                 }))
                 .ok()
-                .flatten()
-                .map(|b| (i, b))
+                .flatten();
+                btn.map(|b| (i, b))
             })
             .collect()
     }
