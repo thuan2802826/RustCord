@@ -3137,7 +3137,7 @@ impl RustCord {
                     ui.spacing_mut().item_spacing.x = 5.0;
                     let (icon_r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                     super::compose_tools::paint_translate(ui.painter(), icon_r.center(), t.text_muted);
-                    ui.label(RichText::new(translated).italics().color(t.text_normal));
+                    ui.label(RichText::new(translated).italics().color(t.text_muted));
                 });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
