@@ -600,6 +600,12 @@ mod win {
     pub fn fix_borderless_frame(hwnd: isize) {
         unsafe {
             let h = hwnd as HWND;
+            let style = GetWindowLongW(h, GWL_STYLE);
+            let clean = (style & !(WS_CAPTION as i32))
+                | (WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU) as i32;
+            if clean != style {
+                SetWindowLongW(h, GWL_STYLE, clean);
+            }
             if ORIG_WNDPROC.load(Ordering::Relaxed) == 0 {
                 let prev = SetWindowLongPtrW(h, GWLP_WNDPROC, borderless_wndproc as *const () as isize);
                 if prev != 0 {
