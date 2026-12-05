@@ -21,6 +21,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug)]
 pub struct PluginMeta {
@@ -140,7 +141,7 @@ pub trait Plugin: Send {
 }
 
 pub struct Entry {
-    pub plugin: Box<dyn Plugin>,
+    pub plugin: Arc<Mutex<Box<dyn Plugin>>>,
     pub meta: PluginMeta,
     pub enabled: bool,
     pub settings: PluginSettings,
@@ -191,8 +192,11 @@ impl Entry {
     /// instead of taking the client down, and the hook gives `fallback`.
     fn guarded<R>(&mut self, me: Option<Id>, context: Option<&str>, fallback: R, f: impl FnOnce(&mut dyn Plugin, &Cx) -> R) -> R {
         let cx = Cx { me, settings: &self.settings, context };
-        let plugin = self.plugin.as_mut();
-        match catch_unwind(AssertUnwindSafe(|| f(plugin, &cx))) {
+        let plugin = self.plugin.clone();
+        match catch_unwind(AssertUnwindSafe(move || {
+            let mut guard = plugin.lock().unwrap_or_else(|e| e.into_inner());
+            f(guard.as_mut(), &cx)
+        })) {
             Ok(r) => r,
             Err(_) => {
                 log::error!("Rencord plugin {} panicked and was disabled", self.meta.id);
@@ -224,7 +228,7 @@ impl Rencord {
                         plugin.settings(),
                         saved.map(|s| s.settings.clone()).unwrap_or_default(),
                     ),
-                    plugin,
+                    plugin: Arc::new(Mutex::new(plugin)),
                     meta,
                     crashed: None,
                     source_path: None,
@@ -245,7 +249,7 @@ impl Rencord {
                                 plugin.settings(),
                                 saved.map(|s| s.settings.clone()).unwrap_or_default(),
                             ),
-                            plugin,
+                            plugin: Arc::new(Mutex::new(plugin)),
                             meta,
                             crashed: None,
                             source_path: Some(src_path),
@@ -326,7 +330,7 @@ impl Rencord {
                                 plugin.settings(),
                                 saved.map(|s| s.settings.clone()).unwrap_or_default(),
                             ),
-                            plugin,
+                            plugin: Arc::new(Mutex::new(plugin)),
                             meta,
                             crashed: None,
                             source_path: Some(src_path),
@@ -507,10 +511,13 @@ impl Rencord {
                 let cx = Cx { me, settings: &e.settings, context: self.context.as_deref() };
                 // (A menu is drawn from `&self`: a plugin that panics here
                 // just offers nothing, and is disabled by its next hook.)
-                catch_unwind(AssertUnwindSafe(|| e.plugin.message_actions(&cx, msg)))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(move |a| (i, a))
+                catch_unwind(AssertUnwindSafe(|| {
+                    let guard = e.plugin.lock().unwrap_or_else(|err| err.into_inner());
+                    guard.message_actions(&cx, msg)
+                }))
+                .unwrap_or_default()
+                .into_iter()
+                .map(move |a| (i, a))
             })
             .collect()
     }
@@ -524,6 +531,75 @@ impl Rencord {
         }
     }
 
+    pub fn spawn_message_action(
+        &self,
+        index: usize,
+        action: &str,
+        mut msg: Message,
+        done: impl FnOnce(Message, ActionOutcome) + Send + 'static,
+    ) {
+        let Some(e) = self.entries.get(index).filter(|e| e.enabled) else {
+            return;
+        };
+        let plugin = e.plugin.clone();
+        let settings = e.settings.clone();
+        let me = self.me;
+        let context = self.context.clone();
+        let action = action.to_string();
+        std::thread::spawn(move || {
+            let cx = Cx {
+                me,
+                settings: &settings,
+                context: context.as_deref(),
+            };
+            let outcome = catch_unwind(AssertUnwindSafe(|| {
+                let mut guard = plugin.lock().unwrap_or_else(|err| err.into_inner());
+                guard.run_message_action(&cx, &action, &mut msg)
+            }))
+            .unwrap_or(ActionOutcome::Nothing);
+            done(msg, outcome);
+        });
+    }
+
+    pub fn has_custom_before_send(&self) -> bool {
+        self.entries.iter().any(|e| e.enabled && e.source_path.is_some())
+    }
+
+    pub fn spawn_before_send(
+        &self,
+        mut msg: OutgoingMessage,
+        done: impl FnOnce(OutgoingMessage, bool) + Send + 'static,
+    ) {
+        let active: Vec<(Arc<Mutex<Box<dyn Plugin>>>, PluginSettings)> = self
+            .entries
+            .iter()
+            .filter(|e| e.enabled)
+            .map(|e| (e.plugin.clone(), e.settings.clone()))
+            .collect();
+        let me = self.me;
+        let context = self.context.clone();
+        std::thread::spawn(move || {
+            let mut allowed = true;
+            for (plugin, settings) in active {
+                let cx = Cx {
+                    me,
+                    settings: &settings,
+                    context: context.as_deref(),
+                };
+                let ok = catch_unwind(AssertUnwindSafe(|| {
+                    let mut guard = plugin.lock().unwrap_or_else(|err| err.into_inner());
+                    guard.before_send(&cx, &mut msg)
+                }))
+                .unwrap_or(true);
+                if !ok {
+                    allowed = false;
+                    break;
+                }
+            }
+            done(msg, allowed);
+        });
+    }
+
     /// (plugin index, action) pairs for a message's hover toolbar.
     pub fn message_toolbar_actions(&self, msg: &Message) -> Vec<(usize, MessageAction)> {
         let me = self.me;
@@ -533,10 +609,13 @@ impl Rencord {
             .filter(|(_, e)| e.enabled)
             .flat_map(|(i, e)| {
                 let cx = Cx { me, settings: &e.settings, context: None };
-                catch_unwind(AssertUnwindSafe(|| e.plugin.message_toolbar_actions(&cx, msg)))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(move |a| (i, a))
+                catch_unwind(AssertUnwindSafe(|| {
+                    let guard = e.plugin.lock().unwrap_or_else(|err| err.into_inner());
+                    guard.message_toolbar_actions(&cx, msg)
+                }))
+                .unwrap_or_default()
+                .into_iter()
+                .map(move |a| (i, a))
             })
             .collect()
     }
@@ -550,10 +629,13 @@ impl Rencord {
             .filter(|(_, e)| e.enabled)
             .filter_map(|(i, e)| {
                 let cx = Cx { me, settings: &e.settings, context: None };
-                catch_unwind(AssertUnwindSafe(|| e.plugin.composer_button(&cx)))
-                    .ok()
-                    .flatten()
-                    .map(|b| (i, b))
+                catch_unwind(AssertUnwindSafe(|| {
+                    let guard = e.plugin.lock().unwrap_or_else(|err| err.into_inner());
+                    guard.composer_button(&cx)
+                }))
+                .ok()
+                .flatten()
+                .map(|b| (i, b))
             })
             .collect()
     }

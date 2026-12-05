@@ -44,6 +44,8 @@ pub fn remove() {}
 #[cfg(not(windows))]
 pub fn round_corners(_: isize) {}
 #[cfg(not(windows))]
+pub fn fix_borderless_frame(_: isize) {}
+#[cfg(not(windows))]
 pub fn to_tray(_: isize) {}
 #[cfg(not(windows))]
 pub fn from_tray(_: isize) {}
@@ -549,6 +551,73 @@ mod win {
     }
 
     /// Windows 11 rounds a frameless window's corners only when asked.
+    static ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+
+    unsafe extern "system" fn borderless_wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        use windows_sys::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        };
+        if msg == WM_NCCALCSIZE && wparam != 0 {
+            if IsZoomed(hwnd) != 0 {
+                let params = &mut *(lparam as *mut NCCALCSIZE_PARAMS);
+                let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut mi: MONITORINFO = std::mem::zeroed();
+                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(mon, &mut mi) != 0 {
+                    params.rgrc[0] = mi.rcWork;
+                }
+            }
+            return 0;
+        }
+        if msg == WM_GETMINMAXINFO {
+            let mmi = &mut *(lparam as *mut MINMAXINFO);
+            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(mon, &mut mi) != 0 {
+                mmi.ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left;
+                mmi.ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top;
+                mmi.ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
+                mmi.ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
+            }
+            return 0;
+        }
+        let orig = ORIG_WNDPROC.load(Ordering::Relaxed);
+        if orig != 0 {
+            let f: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT =
+                std::mem::transmute(orig);
+            CallWindowProcW(Some(f), hwnd, msg, wparam, lparam)
+        } else {
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+    }
+
+    pub fn fix_borderless_frame(hwnd: isize) {
+        unsafe {
+            let h = hwnd as HWND;
+            if ORIG_WNDPROC.load(Ordering::Relaxed) == 0 {
+                let prev = SetWindowLongPtrW(h, GWLP_WNDPROC, borderless_wndproc as *const () as isize);
+                if prev != 0 {
+                    ORIG_WNDPROC.store(prev, Ordering::Relaxed);
+                }
+            }
+            SetWindowPos(
+                h,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+
     pub fn round_corners(hwnd: isize) {
         use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
         let pref = DWMWCP_ROUND;

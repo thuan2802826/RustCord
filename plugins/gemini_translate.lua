@@ -140,7 +140,7 @@ local function translate_text(text, from_lang, target_lang, settings, ctx_str)
 
     local model = (settings.model or ""):match("^%s*(.-)%s*$")
     if model == "" then
-        model = "gemini-3.1-flash-lite"
+        model = "gemini-3.5-flash-lite"
     end
 
     local url = "https://generativelanguage.googleapis.com/v1beta/models/" .. model .. ":generateContent?key=" .. api_key
@@ -269,9 +269,9 @@ return definePlugin({
             key = "model",
             type = "text",
             label = "Gemini Model",
-            description = "Model ID to use (fallback: gemini-2.5-flash-lite).",
-            placeholder = "gemini-3.1-flash-lite",
-            default = "gemini-3.1-flash-lite",
+            description = "Model ID to use (fallback: gemini-3.5-flash-lite).",
+            placeholder = "gemini-3.5-flash-lite",
+            default = "gemini-3.5-flash-lite",
         },
     },
 

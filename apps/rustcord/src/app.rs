@@ -128,6 +128,20 @@ pub enum RailDrag {
     Folder(u64),
 }
 
+pub enum PluginBgResult {
+    MessageAction {
+        channel: Id,
+        msg_id: Id,
+        msg: Message,
+        outcome: rencord::ActionOutcome,
+    },
+    BeforeSend {
+        local_nonce: Id,
+        out: OutgoingMessage,
+        allowed: bool,
+    },
+}
+
 pub struct RustCord {
     pub ctx: egui::Context,
     pub backend: Backend,
@@ -139,6 +153,8 @@ pub struct RustCord {
     pub store: Store,
     pub rencord: Rencord,
     pub plugin_modal: Option<usize>,
+    pub plugin_bg_tx: std::sync::mpsc::Sender<PluginBgResult>,
+    pub plugin_bg_rx: std::sync::mpsc::Receiver<PluginBgResult>,
 
     pub theme: Theme,
     pub theme_css: String,
@@ -585,6 +601,7 @@ impl RustCord {
         let window_file = crate::window_place::file(demo);
         let window_place = crate::window_place::load(window_file.as_deref());
 
+        let (plugin_bg_tx, plugin_bg_rx) = std::sync::mpsc::channel();
         let mut app = Self {
             ctx: cc.egui_ctx.clone(),
             backend,
@@ -601,6 +618,8 @@ impl RustCord {
             quick_css_input: rencord.theme.quick_css.clone(),
             rencord,
             plugin_modal: None,
+            plugin_bg_tx,
+            plugin_bg_rx,
             current_guild: None,
             current_channel: None,
             last_channel: nav.as_ref().map(|n| n.last_channel.iter().copied().collect()).unwrap_or_default(),
@@ -3044,12 +3063,6 @@ impl RustCord {
             }
         }
         self.rencord.set_context((!ctx_lines.is_empty()).then(|| ctx_lines.join("\n")));
-        let allow_send = self.rencord.before_send(&mut out);
-        self.rencord.set_context(None);
-        if !allow_send {
-            self.toast("A Rencord plugin blocked this message.", false);
-            return;
-        }
         out.uploads = self
             .uploads
             .remove(&channel)
@@ -3058,6 +3071,7 @@ impl RustCord {
             .map(|u| discord::model::Upload { filename: u.name, data: u.data })
             .collect();
         if out.content.trim().is_empty() && out.uploads.is_empty() {
+            self.rencord.set_context(None);
             return;
         }
         let uploading = out.uploads.len();
@@ -3081,8 +3095,30 @@ impl RustCord {
         };
         self.store.insert_message(local);
         self.last_typing_sent = None;
-        // (Counts towards Frequently Used, as Discord counts emoji you send.)
         self.track_emoji(crate::ui::emoji_frecency::keys_in_text(&out.content), false);
+
+        if self.rencord.has_custom_before_send() {
+            let tx = self.plugin_bg_tx.clone();
+            let ctx = self.ctx.clone();
+            self.rencord.spawn_before_send(out, move |out, allowed| {
+                let _ = tx.send(PluginBgResult::BeforeSend {
+                    local_nonce: nonce,
+                    out,
+                    allowed,
+                });
+                ctx.request_repaint();
+            });
+            self.rencord.set_context(None);
+            return;
+        }
+
+        let allow_send = self.rencord.before_send(&mut out);
+        self.rencord.set_context(None);
+        if !allow_send {
+            self.store.remove_message(channel, nonce);
+            self.toast("A Rencord plugin blocked this message.", false);
+            return;
+        }
         self.backend.send(Command::Send(out));
     }
 
@@ -3153,6 +3189,26 @@ impl RustCord {
     }
 
     pub fn run_plugin_action(&mut self, channel: Id, msg: Id, plugin: usize, action: &str) {
+        if self.rencord.entries().get(plugin).is_some_and(|e| e.source_path.is_some()) {
+            let Some(m_clone) = self.store.message(channel, msg).cloned() else {
+                return;
+            };
+            if let Some(m) = self.store.message_mut(channel, msg) {
+                m.meta.translation = Some(("Translating…".into(), "Gemini".into()));
+            }
+            let tx = self.plugin_bg_tx.clone();
+            let ctx = self.ctx.clone();
+            self.rencord.spawn_message_action(plugin, action, m_clone, move |updated, outcome| {
+                let _ = tx.send(PluginBgResult::MessageAction {
+                    channel,
+                    msg_id: msg,
+                    msg: updated,
+                    outcome,
+                });
+                ctx.request_repaint();
+            });
+            return;
+        }
         let outcome = match self.store.message_mut(channel, msg) {
             Some(m) => self.rencord.run_message_action(plugin, action, m),
             None => return,
@@ -3998,6 +4054,29 @@ impl eframe::App for RustCord {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let frame_start = Instant::now();
+        while let Ok(res) = self.plugin_bg_rx.try_recv() {
+            match res {
+                PluginBgResult::MessageAction { channel, msg_id, msg, outcome } => {
+                    if outcome == rencord::ActionOutcome::RemoveMessage {
+                        self.store.remove_message(channel, msg_id);
+                    } else if let Some(slot) = self.store.message_mut(channel, msg_id) {
+                        slot.content = msg.content;
+                        slot.meta.translation = msg.meta.translation;
+                    }
+                }
+                PluginBgResult::BeforeSend { local_nonce, out, allowed } => {
+                    if !allowed {
+                        self.store.remove_message(out.channel_id, local_nonce);
+                        self.toast("A Rencord plugin blocked this message.", false);
+                    } else {
+                        if let Some(slot) = self.store.message_mut(out.channel_id, local_nonce) {
+                            slot.content = out.content.clone();
+                        }
+                        self.backend.send(Command::Send(out));
+                    }
+                }
+            }
+        }
         crate::emoji::pump_text_emoji(ctx);
         if !self.corners_rounded {
             self.corners_rounded = true;
@@ -4005,6 +4084,7 @@ impl eframe::App for RustCord {
             if let Ok(h) = frame.window_handle() {
                 if let RawWindowHandle::Win32(w) = h.as_raw() {
                     self.hwnd = w.hwnd.get();
+                    crate::tray::fix_borderless_frame(w.hwnd.get());
                     crate::tray::round_corners(w.hwnd.get());
                     crate::tray::set_window_icons(w.hwnd.get());
                     // Where it was last closed. Still hidden: eframe shows
