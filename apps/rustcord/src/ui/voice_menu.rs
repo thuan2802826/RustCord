@@ -79,6 +79,7 @@ enum Act {
     OutputVolume(f32, bool),
     ToggleDeafen,
     ListenToMic,
+    PushToTalk,
     Sensitivity(f32, bool),
     Settings,
     Invite,
@@ -359,6 +360,7 @@ impl RustCord {
         let out_sub = self.device_subtitle(false);
         let iso = self.voice_ui.prefs.voice_isolation;
         let listen = self.voice_ui.prefs.listen_to_mic;
+        let ptt = self.voice_ui.prefs.push_to_talk;
         let sens = self.voice_ui.prefs.input_sensitivity.clamp(-70.0, 0.0);
         let mut in_vol = self.voice_ui.prefs.input_volume;
         let mut out_vol = self.voice_ui.prefs.output_volume;
@@ -494,6 +496,14 @@ impl RustCord {
                                 }
                             }
                             if kind != VoiceMenuKind::Output {
+                                let r = check_row(ui, &t, "Push to Talk", ptt)
+                                    .on_hover_text("Send your microphone only while holding your Push to Talk key.");
+                                if r.hovered() {
+                                    clear_sub = true;
+                                }
+                                if r.clicked() {
+                                    acts.push(Act::PushToTalk);
+                                }
                                 let r = check_row(ui, &t, "Listen to Microphone", listen)
                                     .on_hover_text("Hear your own microphone while you're in a call.");
                                 if r.hovered() {
@@ -723,6 +733,10 @@ impl RustCord {
                 Act::ToggleDeafen => self.toggle_self_deaf(),
                 Act::ListenToMic => {
                     self.voice_ui.prefs.listen_to_mic = !self.voice_ui.prefs.listen_to_mic;
+                    self.voice_ui.changed();
+                }
+                Act::PushToTalk => {
+                    self.voice_ui.prefs.push_to_talk = !self.voice_ui.prefs.push_to_talk;
                     self.voice_ui.changed();
                 }
                 Act::Settings => {
