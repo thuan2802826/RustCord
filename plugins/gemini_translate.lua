@@ -192,6 +192,34 @@ return definePlugin({
         }
     end,
 
+    message_toolbar_actions = function(msg, _settings)
+        if not msg.content or msg.content == "" then
+            return {}
+        end
+        return {
+            { id = "gemini-translate", label = "Translate with Gemini", danger = false },
+        }
+    end,
+
+    composer_button = function(settings)
+        local on = settings.autoTranslateOutgoing == true
+        return {
+            id = "toggle-auto-translate",
+            tooltip = on and "Auto-translate outgoing: ON" or "Auto-translate outgoing: OFF",
+            active = on,
+        }
+    end,
+
+    run_composer_action = function(action_id, settings)
+        if action_id == "toggle-auto-translate" then
+            return {
+                set_key = "autoTranslateOutgoing",
+                value = not (settings.autoTranslateOutgoing == true),
+            }
+        end
+        return nil
+    end,
+
     run_message_action = function(action_id, msg, settings)
         if action_id ~= "gemini-translate" then
             return nil

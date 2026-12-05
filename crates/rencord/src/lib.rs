@@ -55,6 +55,13 @@ pub struct MessageAction {
     pub danger: bool,
 }
 
+#[derive(Clone, Debug)]
+pub struct ComposerButton {
+    pub id: Cow<'static, str>,
+    pub tooltip: String,
+    pub active: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionOutcome {
     Nothing,
@@ -113,6 +120,21 @@ pub trait Plugin: Send {
 
     fn run_message_action(&mut self, _cx: &Cx, _action: &str, _msg: &mut Message) -> ActionOutcome {
         ActionOutcome::Nothing
+    }
+
+    /// Extra entries for a message's hover toolbar.
+    fn message_toolbar_actions(&self, _cx: &Cx, _msg: &Message) -> Vec<MessageAction> {
+        Vec::new()
+    }
+
+    /// Optional button in the chat composer bar.
+    fn composer_button(&self, _cx: &Cx) -> Option<ComposerButton> {
+        None
+    }
+
+    /// Handle a click on `composer_button`, optionally returning a setting update.
+    fn run_composer_action(&mut self, _cx: &Cx, _action: &str) -> Option<(String, SettingValue)> {
+        None
     }
 }
 
@@ -491,6 +513,54 @@ impl Rencord {
         match self.entries.get_mut(index) {
             Some(e) if e.enabled => e.guarded(me, ActionOutcome::Nothing, |p, cx| p.run_message_action(cx, action, msg)),
             _ => ActionOutcome::Nothing,
+        }
+    }
+
+    /// (plugin index, action) pairs for a message's hover toolbar.
+    pub fn message_toolbar_actions(&self, msg: &Message) -> Vec<(usize, MessageAction)> {
+        let me = self.me;
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.enabled)
+            .flat_map(|(i, e)| {
+                let cx = Cx { me, settings: &e.settings };
+                catch_unwind(AssertUnwindSafe(|| e.plugin.message_toolbar_actions(&cx, msg)))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(move |a| (i, a))
+            })
+            .collect()
+    }
+
+    /// (plugin index, button) pairs for the chat composer bar.
+    pub fn composer_buttons(&self) -> Vec<(usize, ComposerButton)> {
+        let me = self.me;
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.enabled)
+            .filter_map(|(i, e)| {
+                let cx = Cx { me, settings: &e.settings };
+                catch_unwind(AssertUnwindSafe(|| e.plugin.composer_button(&cx)))
+                    .ok()
+                    .flatten()
+                    .map(|b| (i, b))
+            })
+            .collect()
+    }
+
+    pub fn run_composer_action(&mut self, index: usize, action: &str) {
+        let me = self.me;
+        let update = match self.entries.get_mut(index) {
+            Some(e) if e.enabled => e.guarded(me, None, |p, cx| p.run_composer_action(cx, action)),
+            _ => None,
+        };
+        if let Some((key, value)) = update {
+            if let Some(e) = self.entries.get_mut(index) {
+                e.settings.set(&key, value);
+            }
+            self.save();
         }
     }
 }

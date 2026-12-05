@@ -86,6 +86,21 @@ pub(super) fn paint_sticker(p: &egui::Painter, c: Pos2, color: Color32) {
     super::paint_icon(p, Rect::from_center_size(c, vec2(20.0, 20.0)), crate::style::icon::STICKER, color);
 }
 
+/// Translate icon (`文A`), centred on `c`.
+pub(super) fn paint_translate(p: &egui::Painter, c: Pos2, color: Color32) {
+    let st = Stroke::new(1.7_f32, color);
+    // "文" top-left
+    p.line_segment([c + vec2(-3.8, -7.2), c + vec2(-3.8, -5.2)], st);
+    p.line_segment([c + vec2(-8.0, -5.2), c + vec2(0.4, -5.2)], st);
+    p.line_segment([c + vec2(-1.4, -5.2), c + vec2(-4.2, -0.4)], st);
+    p.line_segment([c + vec2(-4.2, -0.4), c + vec2(-7.6, 2.2)], st);
+    p.line_segment([c + vec2(-6.0, -3.4), c + vec2(-0.6, 1.8)], st);
+    // "A" bottom-right
+    p.line_segment([c + vec2(0.8, 7.6), c + vec2(4.4, -1.6)], st);
+    p.line_segment([c + vec2(4.4, -1.6), c + vec2(8.0, 7.6)], st);
+    p.line_segment([c + vec2(2.1, 4.6), c + vec2(6.7, 4.6)], st);
+}
+
 /// Discord's Apps icon (20px) centred on `c`: a rounded square, a triangle,
 /// a dot and a four-point sparkle in a 2 × 2 grid.
 pub(super) fn paint_apps(p: &egui::Painter, c: Pos2, color: Color32) {

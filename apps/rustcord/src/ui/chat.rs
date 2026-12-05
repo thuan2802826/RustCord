@@ -33,6 +33,7 @@ pub enum UiAction {
     Reply { channel: Id, msg: Id },
     StartEdit { channel: Id, msg: Id },
     Forward { channel: Id, msg: Id },
+    PluginAction { channel: Id, msg: Id, plugin: usize, action: String },
     OpenPicker { channel: Id, msg: Id, pos: Pos2 },
     OpenProfile { user: Box<User>, guild: Option<Id>, pos: Pos2 },
     /// A server message's author was right-clicked: the member menu.
@@ -1263,6 +1264,7 @@ impl RustCord {
             UiAction::Reply { channel, msg } => self.start_reply(channel, msg),
             UiAction::StartEdit { channel, msg } => self.start_edit(channel, msg),
             UiAction::Forward { channel, msg } => self.start_forward(channel, msg),
+            UiAction::PluginAction { channel, msg, plugin, action } => self.run_plugin_action(channel, msg, plugin, &action),
             UiAction::AudioToggle(url) => self.audio_toggle(&url),
             UiAction::AudioSeek(url, f) => self.audio.seek(&url, f),
             UiAction::AudioMute => self.audio.toggle_mute(),
@@ -2058,6 +2060,7 @@ impl RustCord {
             Reply,
             Forward,
             Edit,
+            Plugin { plugin: usize, id: String, label: String },
             More,
         }
         let t = &self.theme;
@@ -2073,6 +2076,9 @@ impl RustCord {
             tools.push(Tool::Forward);
             if Some(m.author.id) == me {
                 tools.push(Tool::Edit);
+            }
+            for (plugin, act) in self.rencord.message_toolbar_actions(m) {
+                tools.push(Tool::Plugin { plugin, id: act.id.to_string(), label: act.label });
             }
         }
         tools.push(Tool::More);
@@ -2119,6 +2125,11 @@ impl RustCord {
                 Tool::Edit => {
                     glyph(icon::EDIT);
                     ("Edit", UiAction::StartEdit { channel: m.channel_id, msg: m.id })
+                }
+                Tool::Plugin { plugin, id, label } => {
+                    let c = if r.hovered() { t.interactive_hover } else { t.interactive_normal };
+                    super::compose_tools::paint_translate(ui.painter(), cell.center(), c);
+                    (label.as_str(), UiAction::PluginAction { channel: m.channel_id, msg: m.id, plugin: *plugin, action: id.clone() })
                 }
                 Tool::More => {
                     glyph(icon::MORE);
@@ -3852,9 +3863,12 @@ impl RustCord {
                     }
                     ui.add_space(16.0);
 
-                    // Gift, GIF, sticker, emoji and Apps sit on the right: 32 px
-                    // buttons 8 px apart, 12 px from the edge.
-                    let buttons = if condensed { 3.0 } else { 5.0 } + if self.prefs.send_button { 1.0 } else { 0.0 };
+                    // Gift, GIF, sticker, emoji, Apps and any Rencord composer buttons sit on the right:
+                    // 32 px buttons 8 px apart, 12 px from the edge.
+                    let composer_btns = self.rencord.composer_buttons();
+                    let buttons = if condensed { 3.0 } else { 5.0 }
+                        + if self.prefs.send_button { 1.0 } else { 0.0 }
+                        + composer_btns.len() as f32;
                     let w = (ui.available_width() - (buttons * 40.0 + 12.0)).max(60.0);
                     // Emoji show as pictures while you type, like Discord: the
                     // layouter leaves a gap for each and the images go on top.
@@ -3971,8 +3985,26 @@ impl RustCord {
                         ui.allocate_exact_size(vec2(32.0, 56.0), Sense::click())
                     };
 
+                    let mut first_btn = true;
+                    let mut composer_clicked: Option<(usize, String)> = None;
+                    for (plugin_idx, cb) in &composer_btns {
+                        let (r, b) = button(ui, first_btn);
+                        first_btn = false;
+                        let c = if cb.active {
+                            t.accent
+                        } else if b.hovered() {
+                            t.interactive_hover
+                        } else {
+                            t.interactive_normal
+                        };
+                        super::compose_tools::paint_translate(ui.painter(), r.center(), c);
+                        if b.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(cb.tooltip.as_str()).clicked() {
+                            composer_clicked = Some((*plugin_idx, cb.id.to_string()));
+                        }
+                    }
+
                     // Gift button: a gift box (opens Nitro gifting).
-                    let (r, b) = button(ui, true);
+                    let (r, b) = button(ui, first_btn);
                     let c = if b.hovered() { t.interactive_hover } else { t.interactive_normal };
                     super::compose_tools::paint_gift(ui.painter(), r.center(), c);
                     gift = b.on_hover_text("Send a gift").clicked();
@@ -4034,6 +4066,9 @@ impl RustCord {
             });
         let composer_frame = resp.response.rect;
         let resp = resp.inner;
+        if let Some((plugin_idx, act_id)) = composer_clicked {
+            self.rencord.run_composer_action(plugin_idx, &act_id);
+        }
         // Right-click: Discord's Cut / Copy / Paste menu.
         if resp.secondary_clicked() {
             let at = resp.interact_pointer_pos().unwrap_or(resp.rect.center());

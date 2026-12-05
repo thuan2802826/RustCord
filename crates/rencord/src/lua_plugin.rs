@@ -4,7 +4,7 @@
 //! `mlua` (Lua 5.4) and exposed as native `rencord::Plugin` implementations.
 
 use crate::settings::{PluginSettings, SettingDef, SettingValue};
-use crate::{ActionOutcome, Cx, DeleteAction, MessageAction, Plugin, PluginMeta};
+use crate::{ActionOutcome, ComposerButton, Cx, DeleteAction, MessageAction, Plugin, PluginMeta};
 use discord::model::{Id, Message, OutgoingMessage};
 use mlua::{Function, Lua, LuaSerdeExt, RegistryKey, Table, Value};
 use std::borrow::Cow;
@@ -553,5 +553,61 @@ impl Plugin for LuaPlugin {
                 ActionOutcome::Nothing
             }
         }
+    }
+
+    fn message_toolbar_actions(&self, cx: &Cx, msg: &Message) -> Vec<MessageAction> {
+        let Some(f) = self.hook_fn("message_toolbar_actions") else {
+            return Vec::new();
+        };
+        let (Ok(tbl), Ok(s)) = (message_to_lua(&self.lua, msg), settings_to_lua(&self.lua, cx.settings)) else {
+            return Vec::new();
+        };
+        let Ok(arr) = f.call::<Table>((tbl, s)) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for item in arr.sequence_values::<Table>().flatten() {
+            let Ok(id) = item.get::<String>("id") else {
+                continue;
+            };
+            let label = item.get::<String>("label").unwrap_or_else(|_| id.clone());
+            let danger = item.get::<bool>("danger").unwrap_or(false);
+            out.push(MessageAction {
+                id: Cow::Owned(id),
+                label,
+                danger,
+            });
+        }
+        out
+    }
+
+    fn composer_button(&self, cx: &Cx) -> Option<ComposerButton> {
+        let f = self.hook_fn("composer_button")?;
+        let s = settings_to_lua(&self.lua, cx.settings).ok()?;
+        let tbl = f.call::<Option<Table>>(s).ok().flatten()?;
+        let id = tbl.get::<String>("id").ok()?;
+        let tooltip = tbl.get::<String>("tooltip").unwrap_or_else(|_| id.clone());
+        let active = tbl.get::<bool>("active").unwrap_or(false);
+        Some(ComposerButton {
+            id: Cow::Owned(id),
+            tooltip,
+            active,
+        })
+    }
+
+    fn run_composer_action(&mut self, cx: &Cx, action: &str) -> Option<(String, SettingValue)> {
+        let f = self.hook_fn("run_composer_action")?;
+        let s = settings_to_lua(&self.lua, cx.settings).ok()?;
+        let tbl = f.call::<Option<Table>>((action.to_string(), s)).ok().flatten()?;
+        let key = tbl.get::<String>("set_key").ok()?;
+        let val = tbl.get::<Value>("value").ok()?;
+        let sv = match val {
+            Value::Boolean(b) => SettingValue::Bool(b),
+            Value::Integer(i) => SettingValue::Number(i as f64),
+            Value::Number(n) => SettingValue::Number(n),
+            Value::String(st) => SettingValue::Text(st.to_str().ok()?.to_string()),
+            _ => return None,
+        };
+        Some((key, sv))
     }
 }
