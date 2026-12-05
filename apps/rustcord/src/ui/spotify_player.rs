@@ -186,7 +186,13 @@ impl RustCord {
         let clip = ui.painter_at(Rect::from_min_max(pos2(text_left, rect.top()), pos2(text_right, art.bottom() + 2.0)));
         clip.text(pos2(text_left, art.top() + 11.0), Align2::LEFT_CENTER, &p.track, semibold(14.0), t.header_primary);
         let sub = match &p.device {
-            Some(d) => format!("{} · on {d}", p.artists),
+            Some(d) => {
+                let local = std::env::var("COMPUTERNAME")
+                    .ok()
+                    .is_some_and(|c| c.eq_ignore_ascii_case(d));
+                let label = if local { "This PC" } else { d.as_str() };
+                format!("{} · on {label}", p.artists)
+            }
             None => p.artists.clone(),
         };
         clip.text(pos2(text_left, art.top() + 30.0), Align2::LEFT_CENTER, sub, FontId::proportional(12.0), t.text_muted);

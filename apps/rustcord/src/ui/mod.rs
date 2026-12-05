@@ -532,7 +532,6 @@ impl RustCord {
                 if !paint_theme_surface(ctx, ui.painter(), rect, 8.0, surface::PANEL, &t) {
                     ui.painter().rect_filled(rect, 8.0, t.bg_secondary_alt);
                 }
-                ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, t.border_subtle));
                 let account = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 58.0), rect.max);
                 // Top down: the Spotify controller, the call, your account.
                 let spotify_h = self.spotify_panel_height();
@@ -548,6 +547,7 @@ impl RustCord {
                     ui.painter().hline(rect.x_range(), account.top(), Stroke::new(1.0_f32, t.border_subtle));
                 }
                 self.user_panel(ui, account, &t);
+                ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, t.border_subtle));
                 gray_text(ui, false);
             });
     }
