@@ -54,7 +54,7 @@ mod tests {
     #[test]
     fn replies_start_without_the_ping() {
         let s = settings();
-        let cx = Cx { me: None, settings: &s };
+        let cx = Cx { me: None, settings: &s, context: None };
         assert!(!NoReplyMention.reply_mention(&cx, Id(10), Id(1)));
     }
 
@@ -62,7 +62,7 @@ mod tests {
     fn ignored_channels_keep_the_ping() {
         let mut s = settings();
         s.set("ignoreChannels", SettingValue::Text("10, 20".into()));
-        let cx = Cx { me: None, settings: &s };
+        let cx = Cx { me: None, settings: &s, context: None };
         assert!(NoReplyMention.reply_mention(&cx, Id(10), Id(1)));
         assert!(NoReplyMention.reply_mention(&cx, Id(20), Id(1)));
         assert!(!NoReplyMention.reply_mention(&cx, Id(30), Id(1)));

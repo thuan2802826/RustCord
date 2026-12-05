@@ -55,7 +55,7 @@ mod tests {
     #[test]
     fn suppresses_typing_by_default() {
         let s = settings();
-        let cx = Cx { me: None, settings: &s };
+        let cx = Cx { me: None, settings: &s, context: None };
         assert!(!SilentTyping.typing(&cx, Id(123456)));
     }
 
@@ -63,7 +63,7 @@ mod tests {
     fn allows_typing_in_ignored_channels() {
         let mut s = settings();
         s.set("ignoreChannels", SettingValue::Text("111, 222\n333".into()));
-        let cx = Cx { me: None, settings: &s };
+        let cx = Cx { me: None, settings: &s, context: None };
         assert!(SilentTyping.typing(&cx, Id(111)));
         assert!(SilentTyping.typing(&cx, Id(222)));
         assert!(SilentTyping.typing(&cx, Id(333)));

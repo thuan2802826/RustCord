@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn keeps_deleted_messages() {
         let s = settings();
-        let cx = Cx { me: Some(Id(9)), settings: &s };
+        let cx = Cx { me: Some(Id(9)), settings: &s, context: None };
         let mut m = msg(5, "hello");
         assert_eq!(MessageLogger.message_delete(&cx, &mut m), DeleteAction::Keep);
         assert!(m.meta.deleted);
@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn records_edit_history() {
         let s = settings();
-        let cx = Cx { me: Some(Id(9)), settings: &s };
+        let cx = Cx { me: Some(Id(9)), settings: &s, context: None };
         let old = msg(5, "teh");
         let mut new = old.clone();
         new.content = "the".into();
@@ -139,20 +139,20 @@ mod tests {
     fn respects_ignore_lists() {
         let mut s = settings();
         s.set("ignoreUsers", SettingValue::Text("5, 6".into()));
-        let cx = Cx { me: Some(Id(9)), settings: &s };
+        let cx = Cx { me: Some(Id(9)), settings: &s, context: None };
         let mut m = msg(5, "hello");
         assert_eq!(MessageLogger.message_delete(&cx, &mut m), DeleteAction::Remove);
 
         s.set("ignoreUsers", SettingValue::Text(String::new()));
         s.set("ignoreSelf", SettingValue::Bool(true));
-        let cx = Cx { me: Some(Id(5)), settings: &s };
+        let cx = Cx { me: Some(Id(5)), settings: &s, context: None };
         assert_eq!(MessageLogger.message_delete(&cx, &mut m), DeleteAction::Remove);
     }
 
     #[test]
     fn pending_local_messages_are_removed() {
         let s = settings();
-        let cx = Cx { me: None, settings: &s };
+        let cx = Cx { me: None, settings: &s, context: None };
         let mut m = msg(5, "sending");
         m.meta.pending = true;
         assert_eq!(MessageLogger.message_delete(&cx, &mut m), DeleteAction::Remove);
