@@ -619,7 +619,8 @@ pub fn mp4_frames_ctl(
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
     let e = |e: windows::core::Error| e.message().to_string();
-    unsafe {
+    let mut sent_frame = false;
+    let result = unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).map_err(e)?;
         let result = (|| -> Result<(), String> {
@@ -735,6 +736,7 @@ pub fn mp4_frames_ctl(
                     }
                     let _ = buf.Unlock();
                 }
+                sent_frame = true;
                 if !on_frame(ts, scale(aw, ah, rgba)) {
                     break;
                 }
@@ -743,6 +745,226 @@ pub fn mp4_frames_ctl(
         })();
         let _ = MFShutdown();
         result
+    };
+    match result {
+        Ok(()) => Ok(()),
+        Err(err) if !sent_frame => {
+            ffmpeg_frames_ctl(src, scale, seek, on_duration, on_frame).map_err(|ff| format!("{err} ({ff})"))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(windows)]
+fn ffmpeg_frames_ctl(
+    src: MediaSrc,
+    scale: &dyn Fn(usize, usize, Vec<u8>) -> ColorImage,
+    seek: &mut dyn FnMut() -> Option<i64>,
+    on_duration: &mut dyn FnMut(i64),
+    on_frame: &mut dyn FnMut(i64, ColorImage) -> bool,
+) -> Result<(), String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const FFMPEG_GZ_URL: &str = "https://github.com/thuan2802826/RustCord/releases/download/v0.4.43-lua4/ffmpeg.exe.gz";
+
+    struct TempFile(PathBuf);
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn find_or_fetch_ffmpeg() -> Result<PathBuf, String> {
+        static FETCH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let p = dir.join("ffmpeg.exe");
+                if p.is_file() {
+                    return Ok(p);
+                }
+            }
+        }
+        let bin_dir = std::env::var_os("LOCALAPPDATA")
+            .map(|d| PathBuf::from(d).join("RustCord").join("bin"))
+            .ok_or("no LOCALAPPDATA")?;
+        let cached = bin_dir.join("ffmpeg.exe");
+        if cached.is_file() {
+            return Ok(cached);
+        }
+        if Command::new("ffmpeg")
+            .arg("-version")
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return Ok(PathBuf::from("ffmpeg"));
+        }
+        let _guard = FETCH_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner());
+        if cached.is_file() {
+            return Ok(cached);
+        }
+        std::fs::create_dir_all(&bin_dir).map_err(|e| e.to_string())?;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        let gz_bytes = rt.block_on(async {
+            let resp = reqwest::Client::new()
+                .get(FFMPEG_GZ_URL)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            if !resp.status().is_success() {
+                return Err(format!("ffmpeg download HTTP {}", resp.status()));
+            }
+            resp.bytes().await.map_err(|e| e.to_string())
+        })?;
+        let tmp = bin_dir.join("ffmpeg.exe.tmp");
+        {
+            let mut dec = flate2::read::GzDecoder::new(&gz_bytes[..]);
+            let mut out = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+            std::io::copy(&mut dec, &mut out).map_err(|e| e.to_string())?;
+        }
+        let _ = std::fs::remove_file(&cached);
+        std::fs::rename(&tmp, &cached).map_err(|e| e.to_string())?;
+        Ok(cached)
+    }
+
+    fn probe(ffmpeg: &Path, input: &str) -> Result<(usize, usize, Option<i64>, f64), String> {
+        let out = Command::new(ffmpeg)
+            .args(["-hide_banner", "-i", input])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&out.stderr);
+        let mut dur = None;
+        let mut dims = None;
+        let mut fps = 30.0_f64;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if dur.is_none() {
+                if let Some(rest) = trimmed.strip_prefix("Duration:") {
+                    if let Some(ts) = rest.split(',').next().map(str::trim) {
+                        let parts: Vec<&str> = ts.split(':').collect();
+                        if parts.len() == 3 {
+                            if let (Ok(h), Ok(m), Ok(s)) = (parts[0].parse::<f64>(), parts[1].parse::<f64>(), parts[2].parse::<f64>()) {
+                                dur = Some(((h * 3600.0 + m * 60.0 + s) * 10_000_000.0) as i64);
+                            }
+                        }
+                    }
+                }
+            }
+            if dims.is_none() && trimmed.starts_with("Stream #") && trimmed.contains(" Video:") {
+                for seg in trimmed.split(',') {
+                    let s = seg.trim();
+                    if dims.is_none() {
+                        if let Some(tok) = s.split_whitespace().next() {
+                            if let Some((ws, hs)) = tok.split_once('x') {
+                                if let (Ok(w), Ok(h)) = (ws.parse::<usize>(), hs.parse::<usize>()) {
+                                    if (16..=16384).contains(&w) && (16..=16384).contains(&h) {
+                                        dims = Some((w, h));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(num) = s.strip_suffix(" fps").or_else(|| s.strip_suffix(" tbr")) {
+                        if let Ok(v) = num.trim().parse::<f64>() {
+                            if v.is_finite() && (1.0..=240.0).contains(&v) {
+                                fps = v;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let (w, h) = dims.ok_or("ffmpeg couldn't read video size")?;
+        Ok((w, h, dur, fps))
+    }
+
+    let ffmpeg = find_or_fetch_ffmpeg()?;
+    let _temp_guard;
+    let input: String = match src {
+        MediaSrc::Url(u) => u.to_string(),
+        MediaSrc::Bytes(bytes) => {
+            static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+            let p = std::env::temp_dir().join(format!(
+                "rustcord_ff_{}_{}.mp4",
+                std::process::id(),
+                TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::write(&p, bytes).map_err(|e| e.to_string())?;
+            let s = p.to_string_lossy().into_owned();
+            _temp_guard = TempFile(p);
+            s
+        }
+    };
+
+    let (w, h, dur, fps) = probe(&ffmpeg, &input)?;
+    if let Some(d) = dur {
+        on_duration(d);
+    }
+    let frame_bytes = w * h * 4;
+    let mut start_100ns = 0_i64;
+    loop {
+        let ss = format!("{:.3}", (start_100ns.max(0) as f64) / 10_000_000.0);
+        let mut child = Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                &ss,
+                "-i",
+                &input,
+                "-an",
+                "-sn",
+                "-dn",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "pipe:1",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let mut stdout = child.stdout.take().ok_or("no ffmpeg stdout")?;
+        let mut frame_idx = 0_i64;
+        loop {
+            if let Some(pos) = seek() {
+                let _ = child.kill();
+                let _ = child.wait();
+                start_100ns = pos.max(0);
+                break;
+            }
+            let mut buf = vec![0u8; frame_bytes];
+            if stdout.read_exact(&mut buf).is_err() {
+                let _ = child.wait();
+                return Ok(());
+            }
+            let ts = start_100ns + ((frame_idx as f64) * 10_000_000.0 / fps) as i64;
+            frame_idx += 1;
+            if !on_frame(ts, scale(w, h, buf)) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(());
+            }
+        }
     }
 }
 

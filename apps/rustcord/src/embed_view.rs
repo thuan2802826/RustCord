@@ -68,15 +68,6 @@ fn esc(s: &str) -> String {
 const SPOTIFY_AUTOPLAY: &str = "const f=document.getElementById('f'),sp='https://open.spotify.com';let played=false;window.addEventListener('message',e=>{if(e.source!==f.contentWindow||e.origin!==sp||!e.data||e.data.type!=='ready')return;f.contentWindow.postMessage({command:'load_complete_ack'},sp);if(!played){played=true;f.contentWindow.postMessage({command:'play'},sp);}});";
 
 fn page(src: &str, bg: egui::Color32) -> String {
-    if let Some(video_url) = src.strip_prefix("direct:") {
-        let escaped = esc(video_url);
-        return format!(
-            r#"<!doctype html><html><head><meta charset="utf-8"><style>html,body{{margin:0;height:100%;background:rgb({},{},{});overflow:hidden;font-family:system-ui,sans-serif}}video{{position:absolute;left:0;top:0;width:100vw;height:100vh;object-fit:contain;background:#000}}#err{{display:none;position:absolute;inset:0;align-items:center;justify-content:center;flex-direction:column;gap:8px;color:#fff;background:rgba(0,0,0,.78);cursor:pointer;text-align:center;padding:16px;font-size:13px}}#err span{{opacity:.7;font-size:12px}}</style></head><body><video id="v" src="{escaped}" controls autoplay playsinline></video><div id="err">Unable to play video in app<span>Click to open it in your browser</span></div><script>const v=document.getElementById('v'),e=document.getElementById('err');document.addEventListener('fullscreenchange',()=>window.ipc.postMessage(document.fullscreenElement?'fs1':'fs0'));v.addEventListener('error',()=>{{v.style.display='none';e.style.display='flex';}});e.addEventListener('click',()=>window.ipc.postMessage('open:'+v.src));</script></body></html>"#,
-            bg.r(),
-            bg.g(),
-            bg.b(),
-        );
-    }
     format!(
         r#"<!doctype html><html><head><meta charset="utf-8"><style>html,body{{margin:0;height:100%;background:rgb({},{},{});overflow:hidden}}iframe{{position:absolute;border:0;left:0;top:0;width:100vw;height:100vh}}</style></head><body><iframe id="f" src="{}" allow="autoplay; fullscreen; encrypted-media; clipboard-write; picture-in-picture" allowfullscreen sandbox="allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts allow-presentation"></iframe><script>document.addEventListener('fullscreenchange',()=>window.ipc.postMessage(document.fullscreenElement?'fs1':'fs0'));{SPOTIFY_AUTOPLAY}</script></body></html>"#,
         bg.r(),
@@ -165,13 +156,7 @@ impl EmbedView {
                 match request.body().as_str() {
                     "fs1" => drop(send.try_send(Event::Fullscreen(true))),
                     "fs0" => drop(send.try_send(Event::Fullscreen(false))),
-                    body => {
-                        if let Some(u) = body.strip_prefix("open:") {
-                            if is_web(u) {
-                                let _ = send.try_send(Event::Open(u.to_string()));
-                            }
-                        }
-                    }
+                    _ => {}
                 }
             })
             .with_bounds(wry::Rect { position: PhysicalPosition::new(b[0], b[1]).into(), size: PhysicalSize::new(b[2].max(1) as u32, b[3].max(1) as u32).into() });
@@ -191,7 +176,7 @@ impl EmbedView {
 
     /// Open a player for `src` (an https iframe URL), to be put over `rect`.
     pub fn open(parent: &impl HasWindowHandle, key: Key, channel: Id, src: &str, bg: egui::Color32, rect: egui::Rect, ppp: f32) -> Result<Self, String> {
-        if !(src.starts_with("https://") || src.starts_with("direct:https://")) {
+        if !src.starts_with("https://") {
             return Err("This player's address isn't secure (https).".into());
         }
         let mut v = Self::create(parent, page(src, bg), bg, physical(rect, ppp))?;
@@ -201,7 +186,7 @@ impl EmbedView {
 
     /// Play `src` in this (kept) webview instead of whatever it showed.
     pub fn play(&mut self, key: Key, channel: Id, src: &str, bg: egui::Color32) -> Result<(), String> {
-        if !(src.starts_with("https://") || src.starts_with("direct:https://")) {
+        if !src.starts_with("https://") {
             return Err("This player's address isn't secure (https).".into());
         }
         let _ = self.view.set_background_color((bg.r(), bg.g(), bg.b(), 255));
