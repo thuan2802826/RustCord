@@ -9,11 +9,11 @@ pub struct SilentTyping;
 impl Plugin for SilentTyping {
     fn meta(&self) -> PluginMeta {
         PluginMeta {
-            id: "SilentTyping",
-            name: "SilentTyping",
-            description: "Prevents sending typing indicators so others don't see when you're typing.",
-            authors: &["RustCord"],
-            vencord_equivalent: Some("SilentTyping"),
+            id: "SilentTyping".into(),
+            name: "SilentTyping".into(),
+            description: "Prevents sending typing indicators so others don't see when you're typing.".into(),
+            authors: vec!["RustCord".into()],
+            vencord_equivalent: Some("SilentTyping".into()),
             default_enabled: false,
         }
     }

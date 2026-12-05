@@ -172,11 +172,11 @@ fn clean_text(text: &str, rules: &[Rule]) -> String {
 impl Plugin for ClearUrls {
     fn meta(&self) -> PluginMeta {
         PluginMeta {
-            id: "ClearURLs",
-            name: "ClearURLs",
-            description: "Removes tracking parameters (utm_*, fbclid, si, …) from links in your messages before they're sent.",
-            authors: &["RustCord"],
-            vencord_equivalent: Some("ClearURLs"),
+            id: "ClearURLs".into(),
+            name: "ClearURLs".into(),
+            description: "Removes tracking parameters (utm_*, fbclid, si, …) from links in your messages before they're sent.".into(),
+            authors: vec!["RustCord".into()],
+            vencord_equivalent: Some("ClearURLs".into()),
             default_enabled: true,
         }
     }

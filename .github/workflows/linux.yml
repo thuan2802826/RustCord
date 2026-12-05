@@ -41,7 +41,7 @@ jobs:
         # registry-url.local on Windows; without it the build has no registry.
         env:
           RUSTCORD_REGISTRY_URL: ${{ secrets.RUSTCORD_REGISTRY_URL }}
-        run: cargo build --locked --release -p rustcord
+        run: cargo build --release -p rustcord
 
       - name: Package
         run: sh packaging/linux/package.sh
@@ -63,7 +63,7 @@ jobs:
             dist/*.tar.gz.sha256
 
       - name: Test
-        run: cargo test --locked -p discord -p rencord -p voice -p rustcord
+        run: cargo test -p discord -p rencord -p voice -p rustcord
 
   release:
     # The only job that may write to the repository: it attaches what `build`

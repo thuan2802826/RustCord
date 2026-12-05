@@ -9,11 +9,11 @@ pub struct NoReplyMention;
 impl Plugin for NoReplyMention {
     fn meta(&self) -> PluginMeta {
         PluginMeta {
-            id: "NoReplyMention",
-            name: "NoReplyMention",
-            description: "Replies start with \"@\" off, so they don't ping the author unless you turn it on.",
-            authors: &["RustCord"],
-            vencord_equivalent: Some("NoReplyMention"),
+            id: "NoReplyMention".into(),
+            name: "NoReplyMention".into(),
+            description: "Replies start with \"@\" off, so they don't ping the author unless you turn it on.".into(),
+            authors: vec!["RustCord".into()],
+            vencord_equivalent: Some("NoReplyMention".into()),
             default_enabled: false,
         }
     }

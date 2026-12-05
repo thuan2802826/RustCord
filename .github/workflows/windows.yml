@@ -1,0 +1,39 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build Windows installer
+        env:
+          RUSTCORD_REGISTRY_URL: ${{ secrets.RUSTCORD_REGISTRY_URL }}
+        run: cmd /c build-installer.cmd
+
+      - name: Test rencord
+        run: cargo test -p rencord
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustcord-windows-x86_64
+          path: |
+            dist/RustCordSetup-*.exe
+            dist/RustCordSetup-*.exe.sha256
+            target/release/rustcord.exe
+            plugins/gemini_translate.lua

@@ -45,11 +45,11 @@ fn apply_rules(text: &str, rules: &[Rule]) -> Option<String> {
 impl Plugin for TextReplace {
     fn meta(&self) -> PluginMeta {
         PluginMeta {
-            id: "TextReplace",
-            name: "TextReplace",
-            description: "Automatically replaces text in your messages before they're sent using custom rules.",
-            authors: &["RustCord"],
-            vencord_equivalent: Some("TextReplace"),
+            id: "TextReplace".into(),
+            name: "TextReplace".into(),
+            description: "Automatically replaces text in your messages before they're sent using custom rules.".into(),
+            authors: vec!["RustCord".into()],
+            vencord_equivalent: Some("TextReplace".into()),
             default_enabled: false,
         }
     }

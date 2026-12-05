@@ -4374,7 +4374,7 @@ impl RustCord {
             Speak,
             Delete,
             CopyId,
-            Plugin(usize, &'static str),
+            Plugin(usize, String),
             CopyImage,
             SaveImage,
             CopyMediaLink,
@@ -4463,7 +4463,7 @@ impl RustCord {
                             ui.label(bold("  RENCORD").size(10.5).color(t.text_muted));
                             for (plugin, action) in &plugin_actions {
                                 if menu_row(ui, &t, icon::PLUGIN, &action.label, action.danger, false).clicked() {
-                                    choice = Some(Choice::Plugin(*plugin, action.id));
+                                    choice = Some(Choice::Plugin(*plugin, action.id.to_string()));
                                 }
                             }
                         }
@@ -4512,7 +4512,7 @@ impl RustCord {
                 Choice::Speak => self.speak(c, id),
                 Choice::Delete => self.delete_message(c, id),
                 Choice::CopyId => ctx.copy_text(m.id.to_string()),
-                Choice::Plugin(p, a) => self.run_plugin_action(c, id, p, a),
+                Choice::Plugin(p, a) => self.run_plugin_action(c, id, p, &a),
                 Choice::CopyImage => {
                     if let Some((image, _)) = &media {
                         crate::media_copy::request(image, crate::media_copy::Kind::Copy);

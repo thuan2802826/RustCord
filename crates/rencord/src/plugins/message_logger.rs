@@ -29,11 +29,11 @@ impl MessageLogger {
 impl Plugin for MessageLogger {
     fn meta(&self) -> PluginMeta {
         PluginMeta {
-            id: "MessageLogger",
-            name: "MessageLogger",
-            description: "Keeps deleted messages visible (in red) and logs the edit history of messages.",
-            authors: &["RustCord"],
-            vencord_equivalent: Some("MessageLogger"),
+            id: "MessageLogger".into(),
+            name: "MessageLogger".into(),
+            description: "Keeps deleted messages visible (in red) and logs the edit history of messages.".into(),
+            authors: vec!["RustCord".into()],
+            vencord_equivalent: Some("MessageLogger".into()),
             default_enabled: true,
         }
     }
@@ -79,10 +79,10 @@ impl Plugin for MessageLogger {
     fn message_actions(&self, _cx: &Cx, msg: &Message) -> Vec<MessageAction> {
         let mut actions = Vec::new();
         if msg.meta.deleted {
-            actions.push(MessageAction { id: "remove", label: "Remove deleted message".into(), danger: true });
+            actions.push(MessageAction { id: "remove".into(), label: "Remove deleted message".into(), danger: true });
         }
         if !msg.meta.edit_history.is_empty() {
-            actions.push(MessageAction { id: "clear-history", label: "Clear edit history".into(), danger: false });
+            actions.push(MessageAction { id: "clear-history".into(), label: "Clear edit history".into(), danger: false });
         }
         actions
     }

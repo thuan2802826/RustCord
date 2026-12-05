@@ -8,6 +8,7 @@
 //! deletions, typing and message context menus), so Vencord plugins can be
 //! ported natively. Settings are declarative and rendered by the client.
 
+pub mod lua_plugin;
 pub mod plugins;
 pub mod settings;
 pub mod theme;
@@ -16,18 +17,19 @@ pub use settings::{PluginSettings, SettingDef, SettingKind, SettingValue};
 
 use discord::model::{Id, Message, OutgoingMessage};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
 pub struct PluginMeta {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub description: &'static str,
-    pub authors: &'static [&'static str],
+    pub id: Cow<'static, str>,
+    pub name: Cow<'static, str>,
+    pub description: Cow<'static, str>,
+    pub authors: Vec<Cow<'static, str>>,
     /// The Vencord plugin this recreates, if any.
-    pub vencord_equivalent: Option<&'static str>,
+    pub vencord_equivalent: Option<Cow<'static, str>>,
     pub default_enabled: bool,
 }
 
@@ -48,7 +50,7 @@ pub enum DeleteAction {
 
 #[derive(Clone, Debug)]
 pub struct MessageAction {
-    pub id: &'static str,
+    pub id: Cow<'static, str>,
     pub label: String,
     pub danger: bool,
 }
@@ -121,6 +123,8 @@ pub struct Entry {
     pub settings: PluginSettings,
     /// Set if the plugin panicked; it is disabled until restart.
     pub crashed: Option<String>,
+    /// Set for custom `.lua` plugins loaded from the plugins directory.
+    pub source_path: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -185,11 +189,11 @@ impl Rencord {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
-        let entries = plugins::builtin()
+        let mut entries: Vec<Entry> = plugins::builtin()
             .into_iter()
             .map(|plugin| {
                 let meta = plugin.meta();
-                let saved = file.plugins.get(meta.id);
+                let saved = file.plugins.get(meta.id.as_ref());
                 Entry {
                     enabled: saved.map(|s| s.enabled).unwrap_or(meta.default_enabled),
                     settings: PluginSettings::new(
@@ -199,9 +203,36 @@ impl Rencord {
                     plugin,
                     meta,
                     crashed: None,
+                    source_path: None,
                 }
             })
             .collect();
+
+        if let Some(dir) = path.as_ref().and_then(|p| p.parent()).map(|p| p.join("plugins")) {
+            let _ = std::fs::create_dir_all(&dir);
+            for (src_path, res) in lua_plugin::load_from_dir(&dir) {
+                match res {
+                    Ok(plugin) => {
+                        let meta = plugin.meta();
+                        let saved = file.plugins.get(meta.id.as_ref());
+                        entries.push(Entry {
+                            enabled: saved.map(|s| s.enabled).unwrap_or(meta.default_enabled),
+                            settings: PluginSettings::new(
+                                plugin.settings(),
+                                saved.map(|s| s.settings.clone()).unwrap_or_default(),
+                            ),
+                            plugin,
+                            meta,
+                            crashed: None,
+                            source_path: Some(src_path),
+                        });
+                    }
+                    Err(err) => {
+                        log::error!("couldn't load custom plugin {}: {err}", src_path.display());
+                    }
+                }
+            }
+        }
 
         let mut r = Self { entries, path, me: None, theme: file.theme };
         let me = r.me;
@@ -237,6 +268,109 @@ impl Rencord {
             }
             Err(e) => log::error!("couldn't serialize Rencord config: {e}"),
         }
+    }
+
+    pub fn plugins_dir(&self) -> Option<PathBuf> {
+        self.path.as_ref().and_then(|p| p.parent()).map(|p| p.join("plugins"))
+    }
+
+    pub fn reload_custom(&mut self) -> Vec<String> {
+        let me = self.me;
+        for e in self.entries.iter_mut().filter(|e| e.source_path.is_some() && e.enabled) {
+            e.guarded(me, (), |p, cx| p.stop(cx));
+        }
+        self.entries.retain(|e| e.source_path.is_none());
+
+        let file: ConfigFile = self
+            .path
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+
+        let mut errors = Vec::new();
+        if let Some(dir) = self.plugins_dir() {
+            let _ = std::fs::create_dir_all(&dir);
+            for (src_path, res) in lua_plugin::load_from_dir(&dir) {
+                match res {
+                    Ok(plugin) => {
+                        let meta = plugin.meta();
+                        let saved = file.plugins.get(meta.id.as_ref());
+                        let mut entry = Entry {
+                            enabled: saved.map(|s| s.enabled).unwrap_or(meta.default_enabled),
+                            settings: PluginSettings::new(
+                                plugin.settings(),
+                                saved.map(|s| s.settings.clone()).unwrap_or_default(),
+                            ),
+                            plugin,
+                            meta,
+                            crashed: None,
+                            source_path: Some(src_path),
+                        };
+                        if entry.enabled {
+                            entry.guarded(me, (), |p, cx| p.start(cx));
+                        }
+                        self.entries.push(entry);
+                    }
+                    Err(err) => {
+                        log::error!("couldn't load custom plugin {}: {err}", src_path.display());
+                        errors.push(err);
+                    }
+                }
+            }
+        }
+        errors
+    }
+
+    pub fn add_custom_plugin(&mut self, src: &Path) -> Result<String, String> {
+        let ext_ok = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("lua"));
+        if !ext_ok {
+            return Err("Only .lua plugin files are supported.".into());
+        }
+        // Validate before copying into the plugins directory.
+        let parsed = lua_plugin::LuaPlugin::load_file(src)?;
+        let plugin_name = parsed.meta().name.to_string();
+        let Some(dir) = self.plugins_dir() else {
+            return Err("No config directory available for plugins.".into());
+        };
+        std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create plugins dir: {e}"))?;
+        let file_name = src
+            .file_name()
+            .ok_or_else(|| "Invalid plugin file name.".to_string())?;
+        let dest = dir.join(file_name);
+        if dest != src {
+            std::fs::copy(src, &dest).map_err(|e| format!("couldn't copy plugin: {e}"))?;
+        }
+        let errs = self.reload_custom();
+        if let Some(first) = errs.into_iter().next() {
+            return Err(first);
+        }
+        self.save();
+        Ok(plugin_name)
+    }
+
+    pub fn remove_custom_plugin(&mut self, index: usize) -> Result<(), String> {
+        let Some(e) = self.entries.get(index) else {
+            return Err("Plugin not found.".into());
+        };
+        let Some(src_path) = e.source_path.clone() else {
+            return Err("Built-in plugins cannot be removed.".into());
+        };
+        let me = self.me;
+        if let Some(e) = self.entries.get_mut(index) {
+            if e.enabled {
+                e.guarded(me, (), |p, cx| p.stop(cx));
+            }
+        }
+        self.entries.remove(index);
+        if src_path.exists() {
+            std::fs::remove_file(&src_path).map_err(|e| format!("couldn't remove plugin file: {e}"))?;
+        }
+        self.save();
+        Ok(())
     }
 
     pub fn set_me(&mut self, me: Option<Id>) {

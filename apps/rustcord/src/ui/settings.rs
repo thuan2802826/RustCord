@@ -78,16 +78,16 @@ fn setting_widget(ui: &mut Ui, t: &Theme, salt: usize, def: &SettingDef, current
                     out = Some(SettingValue::Bool(on));
                 }
                 ui.add_space(6.0);
-                ui.label(RichText::new(def.label).color(t.header_primary));
+                ui.label(RichText::new(def.label.as_ref()).color(t.header_primary));
             });
         }
         SettingKind::Text { multiline, placeholder, .. } => {
-            ui.label(RichText::new(def.label).color(t.header_primary));
+            ui.label(RichText::new(def.label.as_ref()).color(t.header_primary));
             let mut s = value_text(&current);
             let r = if *multiline {
-                ui.add(TextEdit::multiline(&mut s).hint_text(*placeholder).desired_rows(3).desired_width(f32::INFINITY).code_editor())
+                ui.add(TextEdit::multiline(&mut s).hint_text(placeholder.as_ref()).desired_rows(3).desired_width(f32::INFINITY).code_editor())
             } else {
-                ui.add(TextEdit::singleline(&mut s).hint_text(*placeholder).desired_width(f32::INFINITY))
+                ui.add(TextEdit::singleline(&mut s).hint_text(placeholder.as_ref()).desired_width(f32::INFINITY))
             };
             if r.changed() {
                 out = Some(SettingValue::Text(s));
@@ -98,18 +98,18 @@ fn setting_widget(ui: &mut Ui, t: &Theme, salt: usize, def: &SettingDef, current
                 SettingValue::Number(n) => n,
                 _ => *min,
             };
-            if ui.add(Slider::new(&mut n, *min..=*max).text(def.label)).changed() {
+            if ui.add(Slider::new(&mut n, *min..=*max).text(def.label.as_ref())).changed() {
                 out = Some(SettingValue::Number(n));
             }
         }
         SettingKind::Select { options, .. } => {
             let cur = value_text(&current);
-            let cur_label = options.iter().find(|(v, _)| *v == cur).map(|(_, l)| *l).unwrap_or(cur.as_str());
+            let cur_label = options.iter().find(|(v, _)| v.as_ref() == cur).map(|(_, l)| l.as_ref()).unwrap_or(cur.as_str());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(def.label).color(t.header_primary));
-                ComboBox::from_id_salt(("setting", salt, def.key)).selected_text(cur_label).show_ui(ui, |ui| {
+                ui.label(RichText::new(def.label.as_ref()).color(t.header_primary));
+                ComboBox::from_id_salt(("setting", salt, def.key.as_ref())).selected_text(cur_label).show_ui(ui, |ui| {
                     for (value, label) in options.iter() {
-                        if ui.selectable_label(cur == *value, *label).clicked() {
+                        if ui.selectable_label(cur == value.as_ref(), label.as_ref()).clicked() {
                             out = Some(SettingValue::Text(value.to_string()));
                         }
                     }
@@ -118,7 +118,7 @@ fn setting_widget(ui: &mut Ui, t: &Theme, salt: usize, def: &SettingDef, current
         }
     }
     if !def.description.is_empty() {
-        ui.label(RichText::new(def.description).size(12.0).color(t.text_muted));
+        ui.label(RichText::new(def.description.as_ref()).size(12.0).color(t.text_muted));
     }
     ui.add_space(8.0);
     out
@@ -2961,29 +2961,99 @@ impl RustCord {
     fn plugins_tab(&mut self, ui: &mut Ui, t: &Theme) {
         heading(ui, t, "Rencord Plugins");
         ui.label(
-            RichText::new("RustCord's built-in mod system. Plugins tagged \"Vencord port\" work like the Vencord plugin with the same name.")
+            RichText::new("RustCord's mod system. Toggle built-in plugins or add custom .lua plugins.")
                 .color(t.text_muted),
         );
+        ui.add_space(10.0);
+
+        let mut add_clicked = false;
+        let mut open_clicked = false;
+        let mut reload_clicked = false;
+        ui.horizontal(|ui| {
+            add_clicked = ui
+                .add(Button::new(RichText::new("+ Add Plugin").color(Color32::WHITE)).fill(t.accent))
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked();
+            open_clicked = ui
+                .button("Open Folder")
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked();
+            reload_clicked = ui
+                .button("Reload")
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked();
+        });
+        if add_clicked {
+            if let Some(paths) = rfd::FileDialog::new()
+                .set_title("Add Rencord Lua Plugin")
+                .add_filter("Lua Plugin", &["lua"])
+                .pick_files()
+            {
+                let mut added = 0usize;
+                for path in paths {
+                    match self.rencord.add_custom_plugin(&path) {
+                        Ok(_) => added += 1,
+                        Err(e) => self.toast(&format!("Plugin error: {e}"), false),
+                    }
+                }
+                if added > 0 {
+                    self.toast(&format!("Added {added} custom plugin(s)."), true);
+                }
+            }
+        }
+        if open_clicked {
+            if let Some(dir) = self.rencord.plugins_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                #[cfg(windows)]
+                let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                #[cfg(target_os = "linux")]
+                crate::linux::open_folder(&dir);
+                #[cfg(target_os = "macos")]
+                let _ = std::process::Command::new("open").arg(&dir).spawn();
+            }
+        }
+        if reload_clicked {
+            let errs = self.rencord.reload_custom();
+            if errs.is_empty() {
+                self.toast("Reloaded custom plugins.", true);
+            } else {
+                self.toast(&format!("Reloaded with {} error(s): {}", errs.len(), errs[0]), false);
+            }
+        }
         ui.add_space(12.0);
 
         let mut toggles = Vec::new();
         let mut changes = Vec::new();
+        let mut remove_idx = None;
         for (i, e) in self.rencord.entries().iter().enumerate() {
             Frame::none().fill(t.bg_secondary).rounding(8.0).inner_margin(14.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(bold(e.meta.name).size(16.0).color(t.header_primary));
+                    ui.label(bold(e.meta.name.as_ref()).size(16.0).color(t.header_primary));
                     if e.meta.vencord_equivalent.is_some() {
                         ui.label(RichText::new(" Vencord port ").size(10.5).strong().color(Color32::WHITE).background_color(t.accent));
+                    }
+                    if e.source_path.is_some() {
+                        ui.label(RichText::new(" Custom ").size(10.5).strong().color(Color32::WHITE).background_color(Color32::from_rgb(59, 165, 92)));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let mut on = e.enabled;
                         if toggle_switch(ui, &mut on, t).changed() {
                             toggles.push((i, on));
                         }
+                        if e.source_path.is_some() {
+                            ui.add_space(8.0);
+                            if ui
+                                .add(Button::new(RichText::new("Remove").size(11.0).color(t.danger)))
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                remove_idx = Some(i);
+                            }
+                        }
                     });
                 });
-                ui.label(RichText::new(e.meta.description).color(t.text_normal));
+                ui.label(RichText::new(e.meta.description.as_ref()).color(t.text_normal));
                 if let Some(c) = &e.crashed {
                     ui.colored_label(t.danger, c);
                 }
@@ -2991,8 +3061,8 @@ impl RustCord {
                 if !e.settings.defs().is_empty() {
                     CollapsingHeader::new(RichText::new("Settings").color(t.header_secondary)).id_salt(("plugin_settings", i)).show(ui, |ui| {
                         for def in e.settings.defs() {
-                            if let Some(v) = setting_widget(ui, t, i, def, e.settings.get(def.key)) {
-                                changes.push((i, def.key, v));
+                            if let Some(v) = setting_widget(ui, t, i, def, e.settings.get(def.key.as_ref())) {
+                                changes.push((i, def.key.to_string(), v));
                             }
                         }
                     });
@@ -3000,11 +3070,16 @@ impl RustCord {
             });
             ui.add_space(8.0);
         }
+        if let Some(idx) = remove_idx {
+            if let Err(e) = self.rencord.remove_custom_plugin(idx) {
+                self.toast(&format!("Couldn't remove plugin: {e}"), false);
+            }
+        }
         for (i, on) in toggles {
             self.rencord.set_enabled(i, on);
         }
         for (i, key, value) in changes {
-            self.rencord.set_setting(i, key, value);
+            self.rencord.set_setting(i, &key, value);
         }
     }
 
