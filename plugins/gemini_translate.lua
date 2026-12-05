@@ -28,6 +28,15 @@ local function protect_tokens(text)
     local out = text:gsub("<a?:[%w_]+:%d+>", stash)
     out = out:gsub("<@[!&]?%d+>", stash)
     out = out:gsub("<#%d+>", stash)
+    out = out:gsub("[:=;%-]?[()/%\\pPdDoOvV3D]+", function(m)
+        if m:match("^[:=;]") then
+            return stash(m)
+        end
+        return m
+    end)
+    out = out:gsub("%f[%w][xX][dD]%f[%W]", stash)
+    out = out:gsub("%^%^", stash)
+    out = out:gsub("@@", stash)
     return out, tokens
 end
 
@@ -114,12 +123,16 @@ local function translate_text(text, from_lang, target_lang, settings, ctx_str)
         "You are an expert native chat translator. Your ONLY job is to translate the input message into " .. target_lang .. ".",
         "",
         "STRICT REQUIREMENTS:",
-        "1. The output MUST be 100% in " .. target_lang .. ". NEVER output in the source language.",
-        "2. Sound authentic and natural for real online chat in " .. target_lang .. ".",
-        "3. Express the exact human intent, tone, and humor rather than word-for-word translation.",
-        "4. PUNCTUATION RULE: Do NOT add question marks (?), exclamation marks (!), or trailing periods (.) unless the original input explicitly has them.",
-        "5. Keep any placeholder tokens like __EMO_0__ exactly in place.",
-        "6. Output ONLY the raw translated text in " .. target_lang .. ", no notes or quotes.",
+        "1. The output MUST be 100% in " .. target_lang .. ". NEVER output in the source language. NEVER paraphrase or rewrite in the source language.",
+        "2. Sound authentic and natural for real online chat in " .. target_lang .. ":",
+        "   - For Korean: use natural casual 반말 (e.g. '괜찮아', '맞을래', '알빠노' / '누가 신경써').",
+        "   - For English: use natural conversational English with clear subjects and standard contractions ('I want to...', 'It's fine', 'don't').",
+        "   - For Vietnamese: use natural conversational Vietnamese chat.",
+        "3. Nuance over literal translation: Never translate word-for-word idioms. Express the exact human intent, tone, and humor.",
+        "4. PUNCTUATION RULE: Do NOT add question marks (?), exclamation marks (!), or trailing periods (.) unless the original input message explicitly has them. Mirror the input's casual punctuation.",
+        "5. NEVER invent or add any emojis or icons." .. (#tokens > 0 and " Keep any placeholder tokens like __EMO_... exactly in place." or ""),
+        "6. Translate the ENTIRE message completely from start to finish without cutting off or omitting any sections.",
+        "7. Output ONLY the raw translated text in " .. target_lang .. ", no notes, no duplicate lines.",
         "",
         ctx_block .. ">>> TEXT TO TRANSLATE:",
         protected,
@@ -147,7 +160,7 @@ local function translate_text(text, from_lang, target_lang, settings, ctx_str)
 
     local status, body = rc.http_post(url, payload, { ["Content-Type"] = "application/json" })
     if status == 429 or status == 503 then
-        local fallback_url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=" .. api_key
+        local fallback_url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" .. api_key
         status, body = rc.http_post(fallback_url, payload, { ["Content-Type"] = "application/json" })
     end
 

@@ -3817,6 +3817,7 @@ impl RustCord {
         let mut clicked_word: Option<std::ops::Range<usize>> = None;
         let mut apps = false;
         let mut composer_clicked: Option<(usize, String)> = None;
+        let mut open_plugin_modal: Option<usize> = None;
         // Discord: 56 px inside a 1 px border, 8 px corners; over a client theme
         // the gradient with its 50 % black overlay (like the user panel).
         let themed = t.gradient.is_some();
@@ -3987,7 +3988,6 @@ impl RustCord {
                     };
 
                     let mut first_btn = true;
-                    let mut open_plugin_modal: Option<usize> = None;
                     for (plugin_idx, cb) in &composer_btns {
                         let (r, b) = button(ui, first_btn);
                         first_btn = false;
