@@ -621,7 +621,7 @@ mod win {
                 0,
                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
-            let mut wr: RECT = std::mem::zeroed();
+            let mut wr: windows_sys::Win32::Foundation::RECT = std::mem::zeroed();
             if GetWindowRect(h, &mut wr) != 0 {
                 let w = wr.right - wr.left;
                 let hp = wr.bottom - wr.top;
