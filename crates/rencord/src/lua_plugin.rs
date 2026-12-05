@@ -545,6 +545,17 @@ impl Plugin for LuaPlugin {
                     msg.content = c;
                 }
                 match val {
+                    Value::Table(ret) => {
+                        if let Ok(translated) = ret.get::<String>("translated") {
+                            let source = ret
+                                .get::<String>("source")
+                                .unwrap_or_else(|_| "Detect language".into());
+                            msg.meta.translation = Some((translated, source));
+                        } else if ret.get::<bool>("dismiss_translation").unwrap_or(false) {
+                            msg.meta.translation = None;
+                        }
+                        ActionOutcome::Nothing
+                    }
                     Value::String(st) if st.to_str().is_ok_and(|x| x.eq_ignore_ascii_case("remove")) => {
                         ActionOutcome::RemoveMessage
                     }

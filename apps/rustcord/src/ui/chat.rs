@@ -34,6 +34,7 @@ pub enum UiAction {
     StartEdit { channel: Id, msg: Id },
     Forward { channel: Id, msg: Id },
     PluginAction { channel: Id, msg: Id, plugin: usize, action: String },
+    DismissTranslation(Id, Id),
     OpenPicker { channel: Id, msg: Id, pos: Pos2 },
     OpenProfile { user: Box<User>, guild: Option<Id>, pos: Pos2 },
     /// A server message's author was right-clicked: the member menu.
@@ -1265,6 +1266,11 @@ impl RustCord {
             UiAction::StartEdit { channel, msg } => self.start_edit(channel, msg),
             UiAction::Forward { channel, msg } => self.start_forward(channel, msg),
             UiAction::PluginAction { channel, msg, plugin, action } => self.run_plugin_action(channel, msg, plugin, &action),
+            UiAction::DismissTranslation(ch, msg) => {
+                if let Some(m) = self.store.message_mut(ch, msg) {
+                    m.meta.translation = None;
+                }
+            }
             UiAction::AudioToggle(url) => self.audio_toggle(&url),
             UiAction::AudioSeek(url, f) => self.audio.seek(&url, f),
             UiAction::AudioMute => self.audio.toggle_mute(),
@@ -3123,6 +3129,27 @@ impl RustCord {
                     if m.meta.failed {
                         ui.label(RichText::new("Failed to send. Right-click to delete.").size(11.5).color(t.danger));
                     }
+                });
+            }
+            if let Some((translated, source)) = &m.meta.translation {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    let (icon_r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                    super::compose_tools::paint_translate(ui.painter(), icon_r.center(), t.text_muted);
+                    ui.label(RichText::new(translated).italics().color(t.text_normal));
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.label(RichText::new(format!("(translated from {source} - ")).size(11.5).italics().color(t.text_muted));
+                    if ui
+                        .add(egui::Label::new(RichText::new("Dismiss").size(11.5).italics().color(t.text_link)).sense(Sense::click()))
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        actions.push(UiAction::DismissTranslation(m.channel_id, m.id));
+                    }
+                    ui.label(RichText::new(")").size(11.5).italics().color(t.text_muted));
                 });
             }
         }

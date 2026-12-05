@@ -333,15 +333,19 @@ return definePlugin({
         if action_id ~= "gemini-translate" then
             return nil
         end
+        local from_lang = settings.incomingFrom or "Detect language"
         local translated = translate_text(
             msg.content,
-            settings.incomingFrom or "Detect language",
+            from_lang,
             settings.incomingLang or "Vietnamese",
             settings,
             nil
         )
         if translated and translated ~= "" then
-            msg.content = translated
+            return {
+                translated = translated,
+                source = from_lang,
+            }
         end
         return nil
     end,

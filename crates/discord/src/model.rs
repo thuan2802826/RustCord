@@ -1399,6 +1399,9 @@ pub struct LocalMeta {
     pub failed: bool,
     /// Number of files being uploaded with this (pending) message.
     pub uploading: usize,
+    /// Client-only translated text + source language label (Rencord Translate).
+    #[serde(skip)]
+    pub translation: Option<(String, String)>,
 }
 
 /// The call a type-3 system message is about.
