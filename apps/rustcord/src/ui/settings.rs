@@ -68,7 +68,7 @@ fn value_text(v: &SettingValue) -> String {
 }
 
 /// Generic widget for a declarative plugin setting. Returns the new value if changed.
-fn setting_widget(ui: &mut Ui, t: &Theme, salt: usize, def: &SettingDef, current: SettingValue) -> Option<SettingValue> {
+pub(super) fn setting_widget(ui: &mut Ui, t: &Theme, salt: usize, def: &SettingDef, current: SettingValue) -> Option<SettingValue> {
     let mut out = None;
     match &def.kind {
         SettingKind::Bool { .. } => {

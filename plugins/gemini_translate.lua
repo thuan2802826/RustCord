@@ -1,5 +1,23 @@
--- Gemini Translate plugin for Rencord (ported from Vencord Gemini Translate)
+-- Gemini Translate plugin for Rencord (Vencord Translate UI + Gemini API + Google fallback)
 -- Add via: Settings -> Rencord Plugins -> + Add Plugin
+
+local LANG_CODES = {
+    ["Detect language"] = "auto",
+    ["English"] = "en",
+    ["Vietnamese"] = "vi",
+    ["Korean"] = "ko",
+    ["Japanese"] = "ja",
+    ["Chinese"] = "zh-CN",
+}
+
+local function url_encode(str)
+    if not str then return "" end
+    str = str:gsub("\n", "\r\n")
+    str = str:gsub("([^%w %-%_%.%~])", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end)
+    return str:gsub(" ", "+")
+end
 
 local function protect_tokens(text)
     local tokens = {}
@@ -19,19 +37,79 @@ local function restore_tokens(text, tokens)
     end))
 end
 
-local function translate_text(text, target_lang, settings)
-    local api_key = (settings.geminiApiKey or ""):match("^%s*(.-)%s*$")
-    if api_key == "" then
-        rc.log("GeminiTranslate: missing Gemini API Key")
+local function google_fallback(text, from_lang, to_lang)
+    local sl = LANG_CODES[from_lang] or "auto"
+    local tl = LANG_CODES[to_lang] or "en"
+    local url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl="
+        .. sl .. "&tl=" .. tl .. "&dt=t&q=" .. url_encode(text)
+    local status, body = rc.http_get(url)
+    if status < 200 or status >= 300 then
         return nil
     end
+    local ok, data = pcall(rc.json_decode, body)
+    if not ok or type(data) ~= "table" or type(data[1]) ~= "table" then
+        return nil
+    end
+    local parts = {}
+    for _, seg in ipairs(data[1]) do
+        if type(seg) == "table" and type(seg[1]) == "string" then
+            parts[#parts + 1] = seg[1]
+        end
+    end
+    local out = table.concat(parts, "")
+    return out ~= "" and out or nil
+end
 
+local function clean_output(res, orig)
+    res = res:gsub("^[Tt]ranslation:%s*", ""):gsub("^[Tt]ranslated [Tt]ext:%s*", ""):match("^%s*(.-)%s*$")
+    if res:find(" / ", 1, true) then
+        local best = ""
+        for part in (res .. " / "):gmatch("(.-) / ") do
+            if #part > #best then
+                best = part
+            end
+        end
+        if best ~= "" then
+            res = best:match("^%s*(.-)%s*$")
+        end
+    end
+    local deduped = {}
+    for line in res:gmatch("[^\r\n]+") do
+        local trimmed = line:match("^%s*(.-)%s*$")
+        if trimmed ~= "" and (#deduped == 0 or deduped[#deduped]:lower() ~= trimmed:lower()) then
+            deduped[#deduped + 1] = trimmed
+        end
+    end
+    res = table.concat(deduped, "\n")
+    if not orig:find("[%?]") then
+        res = res:gsub("[%?]+$", ""):match("^%s*(.-)%s*$")
+    end
+    if not orig:find("[!]") then
+        res = res:gsub("[!]+$", ""):match("^%s*(.-)%s*$")
+    end
+    if not orig:find("[%.]") then
+        res = res:gsub("[%.]+$", ""):match("^%s*(.-)%s*$")
+    end
+    return res
+end
+
+local function translate_text(text, from_lang, target_lang, settings, ctx_str)
     local stripped = text:gsub("<a?:[%w_]+:%d+>", ""):gsub("<@[!&]?%d+>", ""):gsub("<#%d+>", ""):match("^%s*(.-)%s*$")
     if stripped == "" then
         return text
     end
 
+    local api_key = (settings.geminiApiKey or ""):match("^%s*(.-)%s*$")
+    if api_key == "" then
+        return google_fallback(text, from_lang, target_lang)
+    end
+
     local protected, tokens = protect_tokens(text)
+    local ctx_block = ""
+    if ctx_str and ctx_str ~= "" then
+        ctx_block = "=== CONTEXT (DO NOT TRANSLATE) ===\n" .. ctx_str .. "\n================================\n\n"
+    end
+
     local prompt = table.concat({
         "You are an expert native chat translator. Your ONLY job is to translate the input message into " .. target_lang .. ".",
         "",
@@ -43,7 +121,7 @@ local function translate_text(text, target_lang, settings)
         "5. Keep any placeholder tokens like __EMO_0__ exactly in place.",
         "6. Output ONLY the raw translated text in " .. target_lang .. ", no notes or quotes.",
         "",
-        ">>> TEXT TO TRANSLATE:",
+        ctx_block .. ">>> TEXT TO TRANSLATE:",
         protected,
     }, "\n")
 
@@ -74,56 +152,103 @@ local function translate_text(text, target_lang, settings)
     end
 
     if status < 200 or status >= 300 then
-        rc.log("GeminiTranslate HTTP " .. tostring(status) .. ": " .. tostring(body))
-        return nil
+        rc.log("GeminiTranslate HTTP " .. tostring(status) .. ", falling back to Google Translate")
+        return google_fallback(text, from_lang, target_lang)
     end
 
     local ok, data = pcall(rc.json_decode, body)
     if not ok or type(data) ~= "table" then
-        return nil
+        return google_fallback(text, from_lang, target_lang)
     end
 
     local candidates = data.candidates
     if type(candidates) ~= "table" or not candidates[1] then
-        return nil
+        return google_fallback(text, from_lang, target_lang)
     end
     local content = candidates[1].content
     if type(content) ~= "table" or type(content.parts) ~= "table" or not content.parts[1] then
-        return nil
+        return google_fallback(text, from_lang, target_lang)
     end
 
     local res = tostring(content.parts[1].text or ""):match("^%s*(.-)%s*$")
     if res == "" then
-        return nil
+        return google_fallback(text, from_lang, target_lang)
     end
 
-    if not text:find("[%?]") then
-        res = res:gsub("[%?]+$", ""):match("^%s*(.-)%s*$")
-    end
-    if not text:find("[!]") then
-        res = res:gsub("[!]+$", ""):match("^%s*(.-)%s*$")
-    end
-    if not text:find("[%.]") then
-        res = res:gsub("[%.]+$", ""):match("^%s*(.-)%s*$")
-    end
-
+    res = clean_output(res, text)
     return restore_tokens(res, tokens)
 end
 
+local FROM_OPTS = {
+    { "Detect language", "Detect language" },
+    { "English", "English" },
+    { "Vietnamese", "Vietnamese" },
+    { "Korean", "Korean" },
+    { "Japanese", "Japanese" },
+    { "Chinese", "Chinese" },
+}
+
+local TO_OPTS = {
+    { "Vietnamese", "Vietnamese" },
+    { "English", "English" },
+    { "Korean", "Korean" },
+    { "Japanese", "Japanese" },
+    { "Chinese", "Chinese" },
+}
+
 return definePlugin({
     id = "GeminiTranslate",
-    name = "Gemini Translate",
-    description = "Translate outgoing messages and right-click messages using Google Gemini.",
+    name = "Translate",
+    description = "Translate incoming and outgoing messages with Google Gemini (with Google Translate fallback).",
     authors = { "Rencord" },
     vencord_equivalent = "Translate",
     default_enabled = true,
 
     settings = {
         {
+            key = "incomingFrom",
+            type = "select",
+            label = "Language incoming messages are translated from",
+            description = "",
+            default = "Detect language",
+            options = FROM_OPTS,
+        },
+        {
+            key = "incomingLang",
+            type = "select",
+            label = "Language incoming messages are translated to",
+            description = "",
+            default = "Vietnamese",
+            options = TO_OPTS,
+        },
+        {
+            key = "outgoingFrom",
+            type = "select",
+            label = "Language your messages are translated from",
+            description = "",
+            default = "Detect language",
+            options = FROM_OPTS,
+        },
+        {
+            key = "outgoingLang",
+            type = "select",
+            label = "Language your messages are translated to",
+            description = "",
+            default = "English",
+            options = TO_OPTS,
+        },
+        {
+            key = "autoTranslateOutgoing",
+            type = "bool",
+            label = "Auto Translate",
+            description = "Automatically translate your messages before sending. You can also Shift+click or right-click the translate button to toggle this",
+            default = false,
+        },
+        {
             key = "geminiApiKey",
             type = "text",
             label = "Gemini API Key",
-            description = "Your Google Gemini API key from aistudio.google.com.",
+            description = "Optional: your Google Gemini API key from aistudio.google.com (falls back to Google Translate if empty).",
             placeholder = "AIza...",
             default = "",
         },
@@ -135,48 +260,19 @@ return definePlugin({
             placeholder = "gemini-3.1-flash-lite",
             default = "gemini-3.1-flash-lite",
         },
-        {
-            key = "autoTranslateOutgoing",
-            type = "bool",
-            label = "Auto-translate outgoing messages",
-            description = "Automatically translate your messages before sending.",
-            default = false,
-        },
-        {
-            key = "outgoingLang",
-            type = "select",
-            label = "Outgoing target language",
-            description = "Language to translate your outgoing messages into.",
-            default = "English",
-            options = {
-                { "English", "English" },
-                { "Vietnamese", "Vietnamese" },
-                { "Korean", "Korean" },
-                { "Japanese", "Japanese" },
-                { "Chinese", "Chinese" },
-            },
-        },
-        {
-            key = "incomingLang",
-            type = "select",
-            label = "Context menu target language",
-            description = "Language used when right-clicking a message -> Translate with Gemini.",
-            default = "Vietnamese",
-            options = {
-                { "Vietnamese", "Vietnamese" },
-                { "English", "English" },
-                { "Korean", "Korean" },
-                { "Japanese", "Japanese" },
-                { "Chinese", "Chinese" },
-            },
-        },
     },
 
     before_send = function(msg, settings)
         if not settings.autoTranslateOutgoing then
             return true
         end
-        local translated = translate_text(msg.content, settings.outgoingLang or "English", settings)
+        local translated = translate_text(
+            msg.content,
+            settings.outgoingFrom or "Detect language",
+            settings.outgoingLang or "English",
+            settings,
+            msg.context
+        )
         if translated and translated ~= "" then
             msg.content = translated
         end
@@ -188,7 +284,7 @@ return definePlugin({
             return {}
         end
         return {
-            { id = "gemini-translate", label = "Translate with Gemini", danger = false },
+            { id = "gemini-translate", label = "Translate", danger = false },
         }
     end,
 
@@ -197,7 +293,7 @@ return definePlugin({
             return {}
         end
         return {
-            { id = "gemini-translate", label = "Translate with Gemini", danger = false },
+            { id = "gemini-translate", label = "Translate", danger = false },
         }
     end,
 
@@ -205,7 +301,7 @@ return definePlugin({
         local on = settings.autoTranslateOutgoing == true
         return {
             id = "toggle-auto-translate",
-            tooltip = on and "Auto-translate outgoing: ON" or "Auto-translate outgoing: OFF",
+            tooltip = "Open Translate Modal",
             active = on,
         }
     end,
@@ -224,7 +320,13 @@ return definePlugin({
         if action_id ~= "gemini-translate" then
             return nil
         end
-        local translated = translate_text(msg.content, settings.incomingLang or "Vietnamese", settings)
+        local translated = translate_text(
+            msg.content,
+            settings.incomingFrom or "Detect language",
+            settings.incomingLang or "Vietnamese",
+            settings,
+            nil
+        )
         if translated and translated ~= "" then
             msg.content = translated
         end

@@ -38,6 +38,7 @@ pub struct Cx<'a> {
     /// The logged-in user's id.
     pub me: Option<Id>,
     pub settings: &'a PluginSettings,
+    pub context: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,14 +182,15 @@ pub struct Rencord {
     entries: Vec<Entry>,
     path: Option<PathBuf>,
     me: Option<Id>,
+    context: Option<String>,
     pub theme: ThemeConfig,
 }
 
 impl Entry {
     /// Run one of the plugin's hooks. A plugin that panics is disabled
     /// instead of taking the client down, and the hook gives `fallback`.
-    fn guarded<R>(&mut self, me: Option<Id>, fallback: R, f: impl FnOnce(&mut dyn Plugin, &Cx) -> R) -> R {
-        let cx = Cx { me, settings: &self.settings };
+    fn guarded<R>(&mut self, me: Option<Id>, context: Option<&str>, fallback: R, f: impl FnOnce(&mut dyn Plugin, &Cx) -> R) -> R {
+        let cx = Cx { me, settings: &self.settings, context };
         let plugin = self.plugin.as_mut();
         match catch_unwind(AssertUnwindSafe(|| f(plugin, &cx))) {
             Ok(r) => r,
@@ -256,10 +258,10 @@ impl Rencord {
             }
         }
 
-        let mut r = Self { entries, path, me: None, theme: file.theme };
+        let mut r = Self { entries, path, me: None, context: None, theme: file.theme };
         let me = r.me;
         for e in r.entries.iter_mut().filter(|e| e.enabled) {
-            e.guarded(me, (), |p, cx| p.start(cx));
+            e.guarded(me, None, (), |p, cx| p.start(cx));
         }
         r
     }
@@ -299,7 +301,7 @@ impl Rencord {
     pub fn reload_custom(&mut self) -> Vec<String> {
         let me = self.me;
         for e in self.entries.iter_mut().filter(|e| e.source_path.is_some() && e.enabled) {
-            e.guarded(me, (), |p, cx| p.stop(cx));
+            e.guarded(me, None, (), |p, cx| p.stop(cx));
         }
         self.entries.retain(|e| e.source_path.is_none());
 
@@ -330,7 +332,7 @@ impl Rencord {
                             source_path: Some(src_path),
                         };
                         if entry.enabled {
-                            entry.guarded(me, (), |p, cx| p.start(cx));
+                            entry.guarded(me, None, (), |p, cx| p.start(cx));
                         }
                         self.entries.push(entry);
                     }
@@ -384,7 +386,7 @@ impl Rencord {
         let me = self.me;
         if let Some(e) = self.entries.get_mut(index) {
             if e.enabled {
-                e.guarded(me, (), |p, cx| p.stop(cx));
+                e.guarded(me, None, (), |p, cx| p.stop(cx));
             }
         }
         self.entries.remove(index);
@@ -397,6 +399,10 @@ impl Rencord {
 
     pub fn set_me(&mut self, me: Option<Id>) {
         self.me = me;
+    }
+
+    pub fn set_context(&mut self, context: Option<String>) {
+        self.context = context;
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -420,9 +426,9 @@ impl Rencord {
             e.crashed = None;
         }
         if enabled {
-            e.guarded(me, (), |p, cx| p.start(cx));
+            e.guarded(me, None, (), |p, cx| p.start(cx));
         } else {
-            e.guarded(me, (), |p, cx| p.stop(cx));
+            e.guarded(me, None, (), |p, cx| p.stop(cx));
         }
         self.save();
     }
@@ -438,8 +444,9 @@ impl Rencord {
     /// is disabled instead of taking the client down.
     fn each(&mut self, mut f: impl FnMut(&mut dyn Plugin, &Cx) -> bool) -> bool {
         let me = self.me;
+        let ctx = self.context.as_deref();
         for e in self.entries.iter_mut().filter(|e| e.enabled) {
-            if !e.guarded(me, true, &mut f) {
+            if !e.guarded(me, ctx, true, &mut f) {
                 return false;
             }
         }
@@ -497,7 +504,7 @@ impl Rencord {
             .enumerate()
             .filter(|(_, e)| e.enabled)
             .flat_map(|(i, e)| {
-                let cx = Cx { me, settings: &e.settings };
+                let cx = Cx { me, settings: &e.settings, context: self.context.as_deref() };
                 // (A menu is drawn from `&self`: a plugin that panics here
                 // just offers nothing, and is disabled by its next hook.)
                 catch_unwind(AssertUnwindSafe(|| e.plugin.message_actions(&cx, msg)))
@@ -510,8 +517,9 @@ impl Rencord {
 
     pub fn run_message_action(&mut self, index: usize, action: &str, msg: &mut Message) -> ActionOutcome {
         let me = self.me;
+        let ctx = self.context.as_deref();
         match self.entries.get_mut(index) {
-            Some(e) if e.enabled => e.guarded(me, ActionOutcome::Nothing, |p, cx| p.run_message_action(cx, action, msg)),
+            Some(e) if e.enabled => e.guarded(me, ctx, ActionOutcome::Nothing, |p, cx| p.run_message_action(cx, action, msg)),
             _ => ActionOutcome::Nothing,
         }
     }
@@ -524,7 +532,7 @@ impl Rencord {
             .enumerate()
             .filter(|(_, e)| e.enabled)
             .flat_map(|(i, e)| {
-                let cx = Cx { me, settings: &e.settings };
+                let cx = Cx { me, settings: &e.settings, context: None };
                 catch_unwind(AssertUnwindSafe(|| e.plugin.message_toolbar_actions(&cx, msg)))
                     .unwrap_or_default()
                     .into_iter()
@@ -541,7 +549,7 @@ impl Rencord {
             .enumerate()
             .filter(|(_, e)| e.enabled)
             .filter_map(|(i, e)| {
-                let cx = Cx { me, settings: &e.settings };
+                let cx = Cx { me, settings: &e.settings, context: None };
                 catch_unwind(AssertUnwindSafe(|| e.plugin.composer_button(&cx)))
                     .ok()
                     .flatten()
@@ -553,7 +561,7 @@ impl Rencord {
     pub fn run_composer_action(&mut self, index: usize, action: &str) {
         let me = self.me;
         let update = match self.entries.get_mut(index) {
-            Some(e) if e.enabled => e.guarded(me, None, |p, cx| p.run_composer_action(cx, action)),
+            Some(e) if e.enabled => e.guarded(me, None, None, |p, cx| p.run_composer_action(cx, action)),
             _ => None,
         };
         if let Some((key, value)) = update {

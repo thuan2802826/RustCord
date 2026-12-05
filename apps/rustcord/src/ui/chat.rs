@@ -3987,6 +3987,7 @@ impl RustCord {
                     };
 
                     let mut first_btn = true;
+                    let mut open_plugin_modal: Option<usize> = None;
                     for (plugin_idx, cb) in &composer_btns {
                         let (r, b) = button(ui, first_btn);
                         first_btn = false;
@@ -3998,8 +3999,11 @@ impl RustCord {
                             t.interactive_normal
                         };
                         super::compose_tools::paint_translate(ui.painter(), r.center(), c);
-                        if b.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(cb.tooltip.as_str()).clicked() {
+                        let resp = b.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(cb.tooltip.as_str());
+                        if resp.secondary_clicked() || (resp.clicked() && ui.input(|i| i.modifiers.shift)) {
                             composer_clicked = Some((*plugin_idx, cb.id.to_string()));
+                        } else if resp.clicked() {
+                            open_plugin_modal = Some(*plugin_idx);
                         }
                     }
 
@@ -4069,6 +4073,10 @@ impl RustCord {
         if let Some((plugin_idx, act_id)) = composer_clicked {
             self.rencord.run_composer_action(plugin_idx, &act_id);
         }
+        if let Some(plugin_idx) = open_plugin_modal {
+            self.plugin_modal = Some(plugin_idx);
+        }
+        self.plugin_modal_ui(ui.ctx());
         // Right-click: Discord's Cut / Copy / Paste menu.
         if resp.secondary_clicked() {
             let at = resp.interact_pointer_pos().unwrap_or(resp.rect.center());
@@ -4749,6 +4757,76 @@ impl RustCord {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn plugin_modal_ui(&mut self, ctx: &egui::Context) {
+        let Some(idx) = self.plugin_modal else { return };
+        let Some(entry) = self.rencord.entries().get(idx) else {
+            self.plugin_modal = None;
+            return;
+        };
+        let t = &self.theme;
+        let mut close = ctx.input(|i| i.key_pressed(Key::Escape));
+
+        // Dim backdrop
+        let screen = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("plugin_modal_backdrop"))
+            .order(Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (_, r) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter().rect_filled(r.rect, 0.0, Color32::from_black_alpha(150));
+                if r.clicked() {
+                    close = true;
+                }
+            });
+
+        let mut changes = Vec::new();
+        let title = entry.meta.name.to_string();
+        egui::Window::new(&title)
+            .id(egui::Id::new(("plugin_modal", idx)))
+            .order(Order::Foreground)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .collapsible(false)
+            .resizable(false)
+            .title_bar(false)
+            .fixed_size(vec2(440.0, 0.0))
+            .frame(
+                Frame::none()
+                    .fill(t.bg_primary)
+                    .rounding(12.0)
+                    .stroke(Stroke::new(1.0_f32, t.border_subtle))
+                    .shadow(egui::epaint::Shadow { offset: vec2(0.0, 8.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(150) })
+                    .inner_margin(20.0),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(bold(&title).size(18.0).color(t.header_primary));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (r, b) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+                        let c = if b.hovered() { t.header_primary } else { t.interactive_normal };
+                        ui.painter().text(r.center(), Align2::CENTER_CENTER, icon::CLOSE, icon_font(16.0), c);
+                        if b.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(12.0);
+                ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
+                    for def in entry.settings.defs() {
+                        if let Some(v) = super::settings::setting_widget(ui, t, idx + 1000, def, entry.settings.get(def.key.as_ref())) {
+                            changes.push((def.key.to_string(), v));
+                        }
+                    }
+                });
+            });
+
+        for (key, value) in changes {
+            self.rencord.set_setting(idx, &key, value);
+        }
+        if close {
+            self.plugin_modal = None;
         }
     }
 }

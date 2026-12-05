@@ -353,6 +353,9 @@ impl Plugin for LuaPlugin {
         let _ = tbl.set("content", msg.content.clone());
         let _ = tbl.set("tts", msg.tts);
         let _ = tbl.set("has_reply", msg.message_reference.is_some());
+        if let Some(ctx) = cx.context {
+            let _ = tbl.set("context", ctx);
+        }
         let Ok(s) = settings_to_lua(&self.lua, cx.settings) else {
             return true;
         };

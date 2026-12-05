@@ -138,6 +138,7 @@ pub struct RustCord {
 
     pub store: Store,
     pub rencord: Rencord,
+    pub plugin_modal: Option<usize>,
 
     pub theme: Theme,
     pub theme_css: String,
@@ -599,6 +600,7 @@ impl RustCord {
             theme_input: rencord.theme.source.clone().unwrap_or_default(),
             quick_css_input: rencord.theme.quick_css.clone(),
             rencord,
+            plugin_modal: None,
             current_guild: None,
             current_channel: None,
             last_channel: nav.as_ref().map(|n| n.last_channel.iter().copied().collect()).unwrap_or_default(),
@@ -3012,7 +3014,39 @@ impl RustCord {
             ..Default::default()
         };
 
-        if !self.rencord.before_send(&mut out) {
+        let mut ctx_lines = Vec::new();
+        if let Some(r) = &reply {
+            if let Some(m) = self.store.message(channel, r.msg) {
+                let snippet: String = m.content.chars().take(100).collect::<String>().replace('\n', " ");
+                ctx_lines.push(format!("[Replying to: \"{snippet}\"]"));
+            }
+        }
+        if let Some(cm) = self.store.messages.get(&channel) {
+            let recent: Vec<String> = cm
+                .list
+                .iter()
+                .rev()
+                .take(8)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .filter_map(|m| {
+                    let text: String = m.content.chars().take(100).collect::<String>().replace('\n', " ");
+                    if text.is_empty() {
+                        None
+                    } else {
+                        Some(format!("{}: {}", m.display_name(), text))
+                    }
+                })
+                .collect();
+            if !recent.is_empty() {
+                ctx_lines.push(recent.join("\n"));
+            }
+        }
+        self.rencord.set_context((!ctx_lines.is_empty()).then(|| ctx_lines.join("\n")));
+        let allow_send = self.rencord.before_send(&mut out);
+        self.rencord.set_context(None);
+        if !allow_send {
             self.toast("A Rencord plugin blocked this message.", false);
             return;
         }
