@@ -915,15 +915,28 @@ fn ffmpeg_frames_ctl(
     if let Some(d) = dur {
         on_duration(d);
     }
+    struct ChildGuard(Option<std::process::Child>);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            if let Some(mut c) = self.0.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
     let frame_bytes = w * h * 4;
     let mut start_100ns = 0_i64;
     loop {
         let ss = format!("{:.3}", (start_100ns.max(0) as f64) / 10_000_000.0);
-        let mut child = Command::new(&ffmpeg)
+        let child = Command::new(&ffmpeg)
             .args([
                 "-hide_banner",
                 "-loglevel",
                 "error",
+                "-threads",
+                "2",
+                "-filter_threads",
+                "1",
                 "-ss",
                 &ss,
                 "-i",
@@ -943,25 +956,25 @@ fn ffmpeg_frames_ctl(
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| e.to_string())?;
-        let mut stdout = child.stdout.take().ok_or("no ffmpeg stdout")?;
+        let mut guard = ChildGuard(Some(child));
+        let mut stdout = guard.0.as_mut().unwrap().stdout.take().ok_or("no ffmpeg stdout")?;
         let mut frame_idx = 0_i64;
         loop {
             if let Some(pos) = seek() {
-                let _ = child.kill();
-                let _ = child.wait();
+                drop(guard);
                 start_100ns = pos.max(0);
                 break;
             }
             let mut buf = vec![0u8; frame_bytes];
             if stdout.read_exact(&mut buf).is_err() {
-                let _ = child.wait();
+                if let Some(mut c) = guard.0.take() {
+                    let _ = c.wait();
+                }
                 return Ok(());
             }
             let ts = start_100ns + ((frame_idx as f64) * 10_000_000.0 / fps) as i64;
             frame_idx += 1;
             if !on_frame(ts, scale(w, h, buf)) {
-                let _ = child.kill();
-                let _ = child.wait();
                 return Ok(());
             }
         }
