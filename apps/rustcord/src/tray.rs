@@ -621,6 +621,15 @@ mod win {
                 0,
                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
+            let mut wr: RECT = std::mem::zeroed();
+            if GetWindowRect(h, &mut wr) != 0 {
+                let w = wr.right - wr.left;
+                let hp = wr.bottom - wr.top;
+                if w > 10 && hp > 10 {
+                    SetWindowPos(h, std::ptr::null_mut(), 0, 0, w - 1, hp, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    SetWindowPos(h, std::ptr::null_mut(), 0, 0, w, hp, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
         }
     }
 
