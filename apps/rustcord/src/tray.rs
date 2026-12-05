@@ -611,6 +611,12 @@ mod win {
             ss.styleNew &= !(WS_CAPTION as u32);
             return 0;
         }
+        if msg == WM_NCACTIVATE {
+            return 1;
+        }
+        if msg == WM_NCPAINT {
+            return 0;
+        }
         if msg == WM_NCCALCSIZE && wparam != 0 {
             if IsZoomed(hwnd) != 0 {
                 let params = &mut *(lparam as *mut NCCALCSIZE_PARAMS);
