@@ -48,7 +48,7 @@ mod tests {
         let meta = SilentTyping.meta();
         assert_eq!(meta.id, "SilentTyping");
         assert_eq!(meta.name, "SilentTyping");
-        assert_eq!(meta.vencord_equivalent, Some("SilentTyping"));
+        assert_eq!(meta.vencord_equivalent.as_deref(), Some("SilentTyping"));
         assert!(!meta.default_enabled);
     }
 

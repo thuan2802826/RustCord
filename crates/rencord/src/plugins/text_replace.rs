@@ -110,7 +110,7 @@ mod tests {
         let meta = TextReplace.meta();
         assert_eq!(meta.id, "TextReplace");
         assert_eq!(meta.name, "TextReplace");
-        assert_eq!(meta.vencord_equivalent, Some("TextReplace"));
+        assert_eq!(meta.vencord_equivalent.as_deref(), Some("TextReplace"));
         assert!(!meta.default_enabled);
     }
 

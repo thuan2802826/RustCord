@@ -47,7 +47,7 @@ mod tests {
     fn metadata_matches_spec() {
         let meta = NoReplyMention.meta();
         assert_eq!(meta.id, "NoReplyMention");
-        assert_eq!(meta.vencord_equivalent, Some("NoReplyMention"));
+        assert_eq!(meta.vencord_equivalent.as_deref(), Some("NoReplyMention"));
         assert!(!meta.default_enabled);
     }
 
