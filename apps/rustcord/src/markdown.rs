@@ -243,11 +243,33 @@ fn parse_angle(chars: &[char]) -> Option<(Inline, usize)> {
         let (name, id) = body.split_once(':')?;
         Inline::Emoji { name: name.to_string(), id: digits(id)?, animated }
     } else if inner.starts_with("http://") || inner.starts_with("https://") {
-        Inline::Link { text: inner.clone(), url: inner, style: Style::default() }
+        if let Some(id) = parse_channel_url(&inner) {
+            Inline::Channel(id)
+        } else {
+            Inline::Link { text: inner.clone(), url: inner, style: Style::default() }
+        }
     } else {
         return None;
     };
     Some((inline, len))
+}
+
+/// Parse `https://discord.com/channels/<guild_id>/<channel_id>` (and
+/// `discordapp.com`, `ptb.discord.com`, `canary.discord.com`) into a channel
+/// `Id`. Message links (`.../<guild_id>/<channel_id>/<message_id>`) and
+/// non-numeric guild segments like `@me` return `None`.
+fn parse_channel_url(url: &str) -> Option<Id> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let path = ["discord.com/channels/", "discordapp.com/channels/", "ptb.discord.com/channels/", "canary.discord.com/channels/"]
+        .into_iter()
+        .find_map(|p| rest.strip_prefix(p))?;
+    let path = path.split(['?', '#']).next()?.trim_end_matches('/');
+    let (guild, channel) = path.split_once('/')?;
+    if channel.contains('/') {
+        return None;
+    }
+    let _ = digits(guild)?;
+    digits(channel)
 }
 
 /// `[text](https://url)`
@@ -364,7 +386,11 @@ pub fn parse_inline(s: &str, spoilers: &mut usize) -> Vec<Inline> {
             }
             flush!();
             let url: String = chars[i..j].iter().collect();
-            out.push(Inline::Link { text: url.clone(), url, style: st.clone() });
+            if let Some(id) = parse_channel_url(&url) {
+                out.push(Inline::Channel(id));
+            } else {
+                out.push(Inline::Link { text: url.clone(), url, style: st.clone() });
+            }
             i = j;
             continue;
         }
@@ -485,5 +511,24 @@ mod tests {
         let b = parse("before\n```rust\nfn x() {}\n```\nafter");
         assert_eq!(b.len(), 3);
         assert_eq!(b[1], Block::Code { lang: "rust".into(), code: "fn x() {}".into() });
+    }
+
+    #[test]
+    fn discord_channel_urls() {
+        let mut n = 0;
+        let v = parse_inline(
+            "join https://discord.com/channels/1300857368816652349/1500490256779317438 +2 or https://discordapp.com/channels/1300857368816652349/1394295523254468740/",
+            &mut n,
+        );
+        assert!(v.contains(&Inline::Channel(Id(1500490256779317438))));
+        assert!(v.contains(&Inline::Channel(Id(1394295523254468740))));
+
+        // Message links (3 segments) and @me links must remain Inline::Link.
+        let mut n2 = 0;
+        let msg_v = parse_inline(
+            "https://discord.com/channels/1300857368816652349/1500490256779317438/999999999 https://discord.com/channels/@me/123456",
+            &mut n2,
+        );
+        assert!(!msg_v.iter().any(|i| matches!(i, Inline::Channel(_))));
     }
 }

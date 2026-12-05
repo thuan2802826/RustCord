@@ -29,6 +29,7 @@ pub enum UiAction {
     SaveEdit,
     CancelEdit,
     SelectChannel(Id),
+    JoinVoice(Id),
     React { channel: Id, msg: Id, emoji: ReactionEmoji },
     Reply { channel: Id, msg: Id },
     StartEdit { channel: Id, msg: Id },
@@ -1256,6 +1257,7 @@ impl RustCord {
                     self.select_channel(Some(ch));
                 }
             }
+            UiAction::JoinVoice(ch) => self.join_voice(ch),
             UiAction::React { channel, msg, emoji } => {
                 if let Some(name) = emoji.name.as_deref().filter(|_| emoji.id.is_none()) {
                     self.use_emoji(name);
@@ -2232,6 +2234,80 @@ impl RustCord {
     }
 
     /// Image attachments (up to 550×350, like Discord), audio players and file cards.
+    /// Render Discord-style Voice Channel invite cards below messages that
+    /// link to a voice or stage channel (`https://discord.com/channels/<g>/<ch>`).
+    fn voice_channel_cards_ui(&self, ui: &mut Ui, m: &Message, actions: &mut Vec<UiAction>) {
+        if m.content.is_empty() {
+            return;
+        }
+        let mut voice_ids = Vec::new();
+        for block in markdown::parse(&m.content) {
+            if let Block::Line { inlines, .. } = block {
+                for inl in inlines {
+                    if let Inline::Channel(id) = inl {
+                        if !voice_ids.contains(&id)
+                            && self.store.channels.get(&id).is_some_and(|c| matches!(c.kind, 2 | 13))
+                        {
+                            voice_ids.push(id);
+                        }
+                    }
+                }
+            }
+        }
+        if voice_ids.is_empty() {
+            return;
+        }
+        let t = &self.theme;
+        let green = crate::voice_call::VOICE_GREEN;
+        let card_w = ui.available_width().min(432.0);
+        for id in voice_ids {
+            let Some(ch) = self.store.channels.get(&id) else { continue };
+            let guild = ch.guild_id.and_then(|gid| self.store.guilds.get(&gid));
+            ui.add_space(4.0);
+            Frame::none()
+                .fill(if t.gradient.is_some() { t.bg_hover } else { t.surface_high })
+                .stroke(Stroke::new(1.0_f32, t.border_subtle))
+                .rounding(8.0)
+                .inner_margin(Margin::symmetric(14.0, 12.0))
+                .show(ui, |ui| {
+                    ui.set_width(card_w - 28.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        let (icon_rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+                        if let Some(url) = guild.and_then(|g| g.icon_url(128)) {
+                            egui::Image::new(url).rounding(10.0).paint_at(ui, icon_rect);
+                        } else {
+                            ui.painter().rect_filled(icon_rect, 10.0, t.bg_hover);
+                            ui.painter().text(icon_rect.center(), Align2::CENTER_CENTER, icon::VOICE, icon_font(20.0), t.text_muted);
+                        }
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 5.0;
+                                ui.label(RichText::new(icon::VOICE).font(icon_font(15.0)).color(t.text_muted));
+                                ui.label(RichText::new(&ch.name).font(bold(15.0)).color(t.header_primary));
+                            });
+                            let sub = match guild {
+                                Some(g) => format!("in {}", g.name),
+                                None => "Voice Channel".to_string(),
+                            };
+                            ui.label(RichText::new(sub).size(12.5).color(t.text_muted));
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let (btn_rect, btn_resp) = ui.allocate_exact_size(vec2(104.0, 36.0), Sense::click());
+                            let btn_resp = btn_resp.on_hover_cursor(CursorIcon::PointingHand);
+                            let fill = if btn_resp.hovered() { green.lerp_to_gamma(Color32::BLACK, 0.12) } else { green };
+                            ui.painter().rect_filled(btn_rect, 8.0, fill);
+                            ui.painter().text(btn_rect.center(), Align2::CENTER_CENTER, "Join Voice", bold(13.5), Color32::WHITE);
+                            if btn_resp.clicked() {
+                                actions.push(UiAction::JoinVoice(id));
+                            }
+                        });
+                    });
+                });
+        }
+    }
+
     pub(super) fn attachments_ui(&self, ui: &mut Ui, attachments: &[Attachment], actions: &mut Vec<UiAction>) {
         let t = &self.theme;
         // Narrower than Discord's 550 px where the column is (a pin's card).
@@ -3154,6 +3230,7 @@ impl RustCord {
             }
         }
 
+        self.voice_channel_cards_ui(ui, m, actions);
         self.attachments_ui(ui, &m.attachments, actions);
 
         // Stickers.
@@ -3463,7 +3540,7 @@ impl RustCord {
                     Inline::Link { text, style, .. } => measure(text, FontId::new(size, crate::style::markup_family(style.bold, style.italic))),
                     Inline::User(id) => chip(format!("@{}", self.user_name(m, *id))),
                     Inline::Channel(id) => chip(self.store.channel_name(*id)) + size + 2.0,
-                    Inline::Role(id) => chip(format!("@{}", self.store.role_name(m.guild_id, *id).unwrap_or_else(|| "deleted-role".into()))),
+                    Inline::Role(id) => chip(format!("@{}", self.store.role_name(self.guild_of(m), *id).unwrap_or_else(|| "deleted-role".into()))),
                     Inline::Everyone(word) => chip(word.to_string()),
                     Inline::Command(name) => chip(format!("/{name}")),
                     Inline::Nav(label) => chip(label.to_string()),
@@ -3637,7 +3714,7 @@ impl RustCord {
                         }
                     }
                     Inline::Role(id) => {
-                        let name = self.store.role_name(m.guild_id, *id).unwrap_or_else(|| "deleted-role".into());
+                        let name = self.store.role_name(self.guild_of(m), *id).unwrap_or_else(|| "deleted-role".into());
                         // Coloured roles tint their mention.
                         let rc = self.store.role_color(self.guild_of(m), &[*id]).filter(|c| *c != 0).map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8));
                         mention_chip_with(ui, t, None, format!("@{name}"), size, rc, false);
