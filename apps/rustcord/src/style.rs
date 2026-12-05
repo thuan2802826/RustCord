@@ -872,6 +872,8 @@ pub fn install_fonts(ctx: &egui::Context) {
             // made once it draws a glyph). Yu Gothic covers Japanese and most
             // Chinese characters; the fonts after Malgun (Korean) are asked,
             // in this order, for whatever the ones before them lack.
+            ("microsoft-yahei", "msyh.ttc", false),
+            ("microsoft-jhenghei", "msjh.ttc", false),
             ("yu-gothic", "YuGothR.ttc", false),
             ("malgun", "malgun.ttf", false),
             // Yi (꒰ ꒱ ꒷) and ﹏.
