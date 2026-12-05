@@ -31,7 +31,7 @@ pub enum TrayAction {
 }
 
 #[cfg(windows)]
-pub use win::{ask_others_to_quit, fix_borderless_frame, from_tray, is_foreground, notify, others_running, remove, round_corners, set_badge, set_window_icons, start, system_animations, system_high_contrast, system_light_theme, take_keyboard_focus, to_tray};
+pub use win::{ask_others_to_quit, fix_borderless_frame, from_tray, install_cbt_borderless_hook, is_foreground, notify, others_running, remove, round_corners, set_badge, set_window_icons, start, system_animations, system_high_contrast, system_light_theme, take_keyboard_focus, to_tray};
 #[cfg(target_os = "linux")]
 pub use linux::{remove, start};
 
@@ -45,6 +45,8 @@ pub fn remove() {}
 pub fn round_corners(_: isize) {}
 #[cfg(not(windows))]
 pub fn fix_borderless_frame(_: isize) {}
+#[cfg(not(windows))]
+pub fn install_cbt_borderless_hook() {}
 #[cfg(not(windows))]
 pub fn to_tray(_: isize) {}
 #[cfg(not(windows))]
@@ -552,6 +554,48 @@ mod win {
 
     /// Windows 11 rounds a frameless window's corners only when asked.
     static ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+    static CBT_HOOK: AtomicIsize = AtomicIsize::new(0);
+
+    unsafe extern "system" fn cbt_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code == HCBT_CREATEWND as i32 {
+            let cbt = &mut *(lparam as *mut CBT_CREATEWNDW);
+            if !cbt.lpcs.is_null() {
+                let cs = &mut *cbt.lpcs;
+                let is_top = cs.hwndParent.is_null() && !cs.lpszName.is_null();
+                if is_top {
+                    // Check if title starts with "RustCord"
+                    let ptr = cs.lpszName;
+                    let mut len = 0usize;
+                    while len < 16 && *ptr.add(len) != 0 {
+                        len += 1;
+                    }
+                    let slice = std::slice::from_raw_parts(ptr, len);
+                    let title = String::from_utf16_lossy(slice);
+                    if title.starts_with("RustCord") {
+                        cs.style &= !(WS_CAPTION as i32);
+                        let hook = CBT_HOOK.swap(0, Ordering::Relaxed);
+                        if hook != 0 {
+                            UnhookWindowsHookEx(hook as HHOOK);
+                        }
+                    }
+                }
+            }
+        }
+        let hook = CBT_HOOK.load(Ordering::Relaxed);
+        CallNextHookEx(hook as HHOOK, code, wparam, lparam)
+    }
+
+    pub fn install_cbt_borderless_hook() {
+        use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+        unsafe {
+            if CBT_HOOK.load(Ordering::Relaxed) == 0 {
+                let hook = SetWindowsHookExW(WH_CBT, Some(cbt_proc), std::ptr::null_mut(), GetCurrentThreadId());
+                if !hook.is_null() {
+                    CBT_HOOK.store(hook as isize, Ordering::Relaxed);
+                }
+            }
+        }
+    }
 
     unsafe extern "system" fn borderless_wndproc(
         hwnd: HWND,
@@ -562,6 +606,11 @@ mod win {
         use windows_sys::Win32::Graphics::Gdi::{
             GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
         };
+        if msg == WM_STYLECHANGING && wparam == GWL_STYLE as usize {
+            let ss = &mut *(lparam as *mut STYLESTRUCT);
+            ss.styleNew &= !(WS_CAPTION as u32);
+            return 0;
+        }
         if msg == WM_NCCALCSIZE && wparam != 0 {
             if IsZoomed(hwnd) != 0 {
                 let params = &mut *(lparam as *mut NCCALCSIZE_PARAMS);

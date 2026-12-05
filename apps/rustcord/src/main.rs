@@ -102,6 +102,7 @@ fn main() -> eframe::Result<()> {
     #[cfg(target_os = "macos")]
     let viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
     let options = eframe::NativeOptions { viewport, ..Default::default() };
+    tray::install_cbt_borderless_hook();
 
     let result = eframe::run_native(
         "RustCord",
