@@ -527,13 +527,36 @@ impl RustCord {
         }
     }
 
+    fn video_embed_key(url: &str) -> crate::embed_view::Key {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        url.hash(&mut h);
+        (Id(h.finish()), 0x7669_6465)
+    }
+
     /// Discord's video player box: poster and a round play button, then the
     /// playing picture with its controls (shown while hovered or paused).
     pub(super) fn video_box(&self, ui: &mut Ui, url: &str, poster: Option<&str>, size: Vec2, rounding: f32, actions: &mut Vec<UiAction>) {
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         ui.painter().rect_filled(rect, rounding, Color32::BLACK);
+        let key = Self::video_embed_key(url);
+        if self.embed_playing(key) {
+            self.report_player(ui, key, rect);
+            return;
+        }
         let player = self.video_player.as_ref().filter(|p| p.url == url);
+        if player.is_some_and(|p| p.state().error.is_some()) && url.starts_with("https://") {
+            if let Some(ch) = self.current_channel {
+                actions.push(UiAction::PlayEmbed {
+                    key,
+                    channel: ch,
+                    src: format!("direct:{url}"),
+                    bg: Color32::BLACK,
+                });
+                return;
+            }
+        }
         // Nothing but the black box to show yet?
         let mut bare = true;
         match player.and_then(|p| p.texture.as_ref()) {

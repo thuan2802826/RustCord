@@ -624,10 +624,11 @@ pub fn mp4_frames_ctl(
         MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).map_err(e)?;
         let result = (|| -> Result<(), String> {
             let mut attrs: Option<IMFAttributes> = None;
-            MFCreateAttributes(&mut attrs, 2).map_err(e)?;
+            MFCreateAttributes(&mut attrs, 3).map_err(e)?;
             let attrs = attrs.ok_or("no attributes")?;
             // Let the reader convert whatever the decoder outputs to RGB32.
             attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1).map_err(e)?;
+            let _ = attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
             let reader = open_reader(src, Some(&attrs))?;
             let stream_ix = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
             // Only pictures here: the sound has its own reader.
